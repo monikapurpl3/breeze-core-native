@@ -217,7 +217,9 @@ while IFS='|' read -r label target note; do
       # The host toolchain already targets this; zigbuild would only get in the
       # way, and the MSVC linker is what produces a binary Windows runs without
       # a shipped libc.
-      cargo build --release -p breeze-core --target "$target"
+      # crt-static: VCRUNTIME140.dll is not part of Windows.
+      env "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+crt-static" \
+        cargo build --release -p breeze-core --target "$target"
       exe=".exe"
       ;;
     *-apple-darwin)

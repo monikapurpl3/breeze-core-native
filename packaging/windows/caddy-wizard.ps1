@@ -52,8 +52,9 @@ function Assert-Admin {
     }
 }
 function Resolve-Nssm {
-    $cands = @($Nssm, (Join-Path $InstallDir 'nssm.exe'), (Join-Path $PSScriptRoot 'vendor\nssm.exe'), (Join-Path $PSScriptRoot 'nssm.exe')) |
-        Where-Object { $_ -and (Test-Path $_) }
+    # @() around all of it: a single path would be a string, and [0] its first letter.
+    $cands = @(@($Nssm, (Join-Path $InstallDir 'nssm.exe'), (Join-Path $PSScriptRoot 'vendor\nssm.exe'), (Join-Path $PSScriptRoot 'nssm.exe')) |
+        Where-Object { $_ -and (Test-Path $_) })
     if ($cands) { return $cands[0] }
     $cmd = Get-Command nssm.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }

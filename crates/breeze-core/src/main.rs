@@ -74,6 +74,14 @@ fn settings(a: &Args) -> Result<Settings, String> {
     };
     let (home, from) = folders();
     let home = var("BREEZE_HOME").map_or(home, PathBuf::from);
+    // 4.x was told where its files are in its own way, and may still be.
+    let dir = |f: String| PathBuf::from(f).parent().map(PathBuf::from);
+    let from = var("BREEZE_FROM")
+        .or(var("AC_CONFIG_DIR"))
+        .ok()
+        .map(PathBuf::from)
+        .or(var("AC_CONFIG").ok().and_then(dir))
+        .unwrap_or(from);
     let every = get("BREEZE_STATE_LOG_INTERVAL", "5m");
     let every = log::seconds(&every)
         .filter(|s| *s >= log::LEAST)
@@ -86,7 +94,7 @@ fn settings(a: &Args) -> Result<Settings, String> {
         state_log: log::path(&get("BREEZE_STATE_LOG", ""), &home),
         log_every: every,
         home,
-        from: var("BREEZE_FROM").map_or(from, PathBuf::from),
+        from,
         // A word it does not know must not quietly become the default.
         legacy: Legacy::parse(&legacy).ok_or(format!(
             "BREEZE_LEGACY: {legacy:?} is not upgrade, allow or refuse"

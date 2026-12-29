@@ -125,7 +125,7 @@ Var hMono
 
 ; Said up front, because it is the one thing about this installer that is not
 ; obvious and would otherwise surface as an error halfway through.
-!define MUI_WELCOMEPAGE_TEXT "Setup will install Breeze Core ${VERSION}, the LAN-first server for Midea air conditioners, as a Windows service.$\r$\n$\r$\nIt downloads two small helpers while it runs, each checked against a fixed checksum: NSSM, which runs the server as a service, and the updater. They are not packed into this installer because antivirus programs flag installers that carry NSSM.$\r$\n$\r$\nClick Next to continue."
+!define MUI_WELCOMEPAGE_TEXT "Setup will install Breeze Core ${VERSION}, which controls Midea air conditioners at home without anybody's cloud, as a Windows service.$\r$\n$\r$\nIt downloads two small helpers while it runs, each checked against a fixed checksum: NSSM, which runs the server as a service, and the updater. They are not packed into this installer because antivirus programs flag installers that carry NSSM.$\r$\n$\r$\nClick Next to continue."
 !insertmacro MUI_PAGE_WELCOME
 !insertmacro MUI_PAGE_LICENSE "..\..\LICENSE"
 Page custom modeShow modeLeave
@@ -141,7 +141,7 @@ Page custom envShow envLeave
 
 ; Finish page: two optional next steps.
 !define MUI_FINISHPAGE_RUN "$INSTDIR\pair.cmd"
-!define MUI_FINISHPAGE_RUN_TEXT "Pair my AC units now (writes config.json)"
+!define MUI_FINISHPAGE_RUN_TEXT "Find my air conditioners now"
 !define MUI_FINISHPAGE_SHOWREADME ""
 !define MUI_FINISHPAGE_SHOWREADME_TEXT "Set up the Caddy reverse proxy now (for public HTTPS)"
 !define MUI_FINISHPAGE_SHOWREADME_NOTCHECKED
@@ -288,9 +288,10 @@ Section "Breeze Core server (Windows service)" SEC_SERVER
 
   ; Start-menu shortcuts.
   CreateDirectory "$SMPROGRAMS\Breeze Core"
-  CreateShortcut "$SMPROGRAMS\Breeze Core\Pair AC units.lnk" "$INSTDIR\pair.cmd"
+  Delete "$SMPROGRAMS\Breeze Core\Pair AC units.lnk"
+  CreateShortcut "$SMPROGRAMS\Breeze Core\Find air conditioners.lnk" "$INSTDIR\pair.cmd"
   CreateShortcut "$SMPROGRAMS\Breeze Core\Set up Caddy reverse proxy.lnk" "$PS" '-NoProfile -ExecutionPolicy Bypass -File "$INSTDIR\caddy-wizard.ps1"'
-  CreateShortcut "$SMPROGRAMS\Breeze Core\Diagnose.lnk" "$INSTDIR\breeze-core.exe" 'diag'
+  CreateShortcut "$SMPROGRAMS\Breeze Core\Diagnose.lnk" "$INSTDIR\pair.cmd" 'diag'
   CreateShortcut "$SMPROGRAMS\Breeze Core\Edit service (nssm).lnk" "$INSTDIR\nssm.exe" 'edit BreezeCore'
   ${If} ${FileExists} "$INSTDIR\updater\GUP.exe"
     ; -verbose also says "up to date"; the sign-in check stays quiet then.
@@ -607,7 +608,7 @@ Function serverShow
   Pop $hFw
   ${NSD_CreateCheckbox} 0 84u 100% 12u "&Block the server from the internet"
   Pop $hEgress
-  ${NSD_CreateLabel} 12u 97u -12u 18u "Pairing a new unit needs the internet (Midea's cloud hands out its key), so pair your units first."
+  ${NSD_CreateLabel} 12u 97u -12u 18u "Only a new unit's key has to come from Midea, once: fetch it first, or enter it by hand."
   Pop $0
 
   ${If} $BehindProxy == "1"
@@ -730,9 +731,9 @@ FunctionEnd
 Function writeEnvTemplate
   FileOpen $0 "$PLUGINSDIR\service.env" w
   FileWriteUTF16LE /BOM $0 "# Examples - remove the # at the start of a line to use it.$\r$\n"
-  FileWriteUTF16LE $0 "#BREEZE_KEEP_WARM=30m$\r$\n"
-  FileWriteUTF16LE $0 "#BREEZE_WORKERS=8$\r$\n"
-  FileWriteUTF16LE $0 "#BREEZE_BG_WORKERS=1$\r$\n"
+  FileWriteUTF16LE $0 "#BREEZE_LEGACY=upgrade$\r$\n"
+  FileWriteUTF16LE $0 "#BREEZE_NAMES=ac.home.arpa$\r$\n"
+  FileWriteUTF16LE $0 "#BREEZE_STATE_LOG=on$\r$\n"
   FileClose $0
 FunctionEnd
 
@@ -789,8 +790,7 @@ Function finishShow
   ${If} $RunWizard == 1
     SendMessage $mui.FinishPage.ShowReadme ${BM_SETCHECK} ${BST_CHECKED} 0
   ${EndIf}
-  ; An upgrade keeps its pairing: offering to pair again by default would
-  ; invite overwriting a working config.json.
+  ; An upgrade knows its units already.
   ${If} $Upgrading == "1"
     SendMessage $mui.FinishPage.Run ${BM_SETCHECK} ${BST_UNCHECKED} 0
   ${EndIf}
@@ -837,5 +837,5 @@ Section "Uninstall"
   DeleteRegKey HKLM "Software\Microsoft\Windows\CurrentVersion\Uninstall\BreezeCore"
   DeleteRegKey HKLM "Software\BreezeCore"
 
-  MessageBox MB_OK "Breeze Core removed.$\n$\nYour configuration and device tokens were kept in:$\n    %ProgramData%\breeze-core$\n$\nA paired V3 unit's token and key cannot be obtained from Midea again, so that folder is worth keeping. Delete it by hand if you are sure." /SD IDOK
+  MessageBox MB_OK "Breeze Core removed.$\n$\nYour units, their keys and everything else it knew were kept in:$\n    %ProgramData%\breeze-core$\n$\nMidea may never give a unit's key again, so that folder is worth keeping. Delete it by hand if you are sure." /SD IDOK
 SectionEnd

@@ -79,13 +79,25 @@ pub async fn pair(s: &Settings, a: &Args) -> Said<()> {
             println!("When you have the account at hand: breeze-core fetch");
         }
     }
-    let at = here(s)?.at.clone();
+    let mut at = super::own::at(s, &*here(s)?);
+    let everywhere = here(s)?.at.starts_with("0.0.0.0");
+    if let Some(ip) = breeze_unit::find::own_address()
+        .await
+        .filter(|_| everywhere)
+    {
+        at.set_ip(ip.into());
+    }
     println!("\nThe server is at https://{at}. For a phone or a browser:");
     println!("  breeze-core api-key       what it asks for first");
     println!("  breeze-core approve CODE  the code it shows then");
-    if at.starts_with("127.") {
-        println!("It only listens to this machine. For the home network, set BREEZE_HOST=0.0.0.0");
-        println!("in /etc/breeze-core/breeze-core.env; for a name of its own: breeze-core proxy");
+    if at.ip().is_loopback() {
+        println!("It only listens to this machine.");
+        if cfg!(windows) {
+            println!("For the home network, run its setup again and choose the local network.");
+        } else {
+            println!("For the home network, set BREEZE_HOST=0.0.0.0 in");
+            println!("/etc/breeze-core/breeze-core.env; for a name of its own: breeze-core proxy");
+        }
     }
     Ok(())
 }

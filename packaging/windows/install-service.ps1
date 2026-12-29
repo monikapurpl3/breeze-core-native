@@ -4,8 +4,9 @@
 
 .DESCRIPTION
     Registers breeze-core.exe as a Windows service using NSSM. Runs as the
-    low-privilege LOCAL SERVICE account, keeps state in
-    %ProgramData%\breeze-core with locked-down ACLs, and (in LAN mode) opens
+    low-privilege LOCAL SERVICE account, keeps what it knows in
+    %ProgramData%\breeze-core\v5 with locked-down ACLs (4.x's files stay beside
+    it, in %ProgramData%\breeze-core, read once and never written), and (in LAN mode) opens
     only a LocalSubnet firewall rule for the port. This is the Windows analogue
     of the systemd unit the Linux packages install.
 
@@ -20,7 +21,7 @@
     Called by the NSIS installer, but fully usable on its own.
 
 .EXAMPLE
-    # LAN-first (default): bind the detected LAN IP, open a LocalSubnet rule
+    # For the home network (default), with a firewall rule for the local subnet
     powershell -ExecutionPolicy Bypass -File install-service.ps1 -Action Install -InstallDir "C:\Program Files\Breeze Core"
 
 .EXAMPLE
@@ -45,11 +46,11 @@ param(
     [string]$DataDir    = "$env:ProgramData\breeze-core",
     [string]$ServiceName = 'BreezeCore',
 
-    [string]$BindHost = '',      # empty = auto-detect LAN IP (or 127.0.0.1 with -BehindProxy)
+    [string]$BindHost = '',      # empty = 0.0.0.0 (or 127.0.0.1 with -BehindProxy)
     [ValidateRange(1, 65535)]
     [int]$Port = 8420,
 
-    [switch]$BehindProxy,        # bind loopback + --behind-proxy + AC_BEHIND_PROXY=1
+    [switch]$BehindProxy,        # listen to this PC only, for a proxy on it
     [switch]$LockEgress,         # add an outbound "block Internet" rule (best-effort)
     [switch]$NoFirewall,
     [string]$EnvFile = '',       # extra NAME=value lines for the service's environment
@@ -96,8 +97,10 @@ $UpdatePrefix = 'https://aspic.salataputarica.hr.eu.org/windows/'
 # Environment names the installer owns. They are set from the port, network
 # and data-directory choices, so a second copy in the free-form list would at
 # best be ignored and at worst quietly undo one of those choices.
+# The AC_ ones are 4.x's: gone from the service when it is set up anew.
 $ManagedEnv = @('AC_CONFIG', 'AC_CONFIG_DIR', 'AC_DEVICES', 'AC_PROGRAMS', 'AC_TIMERS',
-                'AC_BEHIND_PROXY', 'AC_ENROLL_LAN_ONLY', 'BREEZE_HOST', 'BREEZE_PORT')
+                'AC_BEHIND_PROXY', 'AC_ENROLL_LAN_ONLY', 'BREEZE_HOST', 'BREEZE_PORT',
+                'BREEZE_HOME', 'BREEZE_FROM')
 
 function Assert-Admin {
     $id = [Security.Principal.WindowsIdentity]::GetCurrent()
@@ -109,12 +112,13 @@ function Assert-Admin {
 
 function Resolve-Nssm {
     param([string]$Hint)
-    $cands = @(
+    # @() around all of it: a single path would be a string, and [0] its first letter.
+    $cands = @(@(
         $Hint,
         (Join-Path $InstallDir 'nssm.exe'),
         (Join-Path $PSScriptRoot 'vendor\nssm.exe'),
         (Join-Path $PSScriptRoot 'nssm.exe')
-    ) | Where-Object { $_ -and (Test-Path $_) }
+    ) | Where-Object { $_ -and (Test-Path $_) })
     if ($cands) { return $cands[0] }
     $cmd = Get-Command nssm.exe -ErrorAction SilentlyContinue
     if ($cmd) { return $cmd.Source }
@@ -448,9 +452,7 @@ function Do-Uninstall {
         Warn "Purging data dir $DataDir (config, tokens, programs, timers)"
         Remove-Item -Recurse -Force $DataDir
     } else {
-        # Kept by default on purpose: a paired V3 unit's token and key cannot be
-        # obtained from Midea again, so deleting config.json is not a
-        # recoverable action.
+        # Kept by default on purpose: Midea may never give a unit's key again.
         Info "Left data dir intact: $DataDir (use -Purge to remove)"
     }
     Info "Uninstall complete."
@@ -470,7 +472,10 @@ function Do-Install {
         $extraEnv = @($script:CarriedEnv)
     }
 
-    if (-not $BindHost) { $BindHost = if ($BehindProxy) { '127.0.0.1' } else { Get-LanIPv4 } }
+    # Every address rather than today's: it outlives a new lease, and the server
+    # encrypts and asks who is there by itself. The firewall rule below lets in
+    # the local subnet only.
+    if (-not $BindHost) { $BindHost = if ($BehindProxy) { '127.0.0.1' } else { '0.0.0.0' } }
     $nssm = Resolve-Nssm $Nssm
 
     $exe = Join-Path $InstallDir 'breeze-core.exe'
@@ -483,8 +488,7 @@ function Do-Install {
     New-Item -ItemType Directory -Force -Path $DataDir, $logs | Out-Null
     Info "Locking down $DataDir (SYSTEM + Administrators full, LOCAL SERVICE modify)"
     # /inheritance:r drops inherited ACEs - the Windows analogue of chmod 750.
-    # LOCAL SERVICE needs Modify rather than Read: the server writes devices.json
-    # every time a client enrols, and timers.json as timers fire.
+    # LOCAL SERVICE needs Modify: the server keeps everything it knows in here.
     & icacls "$DataDir" /inheritance:r /grant:r `
         "*S-1-5-18:(OI)(CI)F" `
         "*S-1-5-32-544:(OI)(CI)F" `
@@ -492,10 +496,8 @@ function Do-Install {
 
     # --- Service via NSSM --------------------------------------------------
     $appArgs = "serve --host $BindHost --port $Port"
-    # --behind-proxy is honoured by the server rather than merely tolerated: it
-    # is what makes it read X-Forwarded-For instead of the proxy's own address,
-    # and without it every proxied request looks like it came from the LAN and
-    # the LAN-only admin checks stop meaning anything.
+    # Only to remember the choice, for Get-CurrentSettings: the server believes
+    # what a proxy on this PC says about its callers, and nobody else, by itself.
     if ($BehindProxy) { $appArgs += " --behind-proxy" }
 
     if (Get-Service $ServiceName -ErrorAction SilentlyContinue) {
@@ -509,23 +511,14 @@ function Do-Install {
     & $nssm set $ServiceName AppParameters $appArgs | Out-Null
     & $nssm set $ServiceName AppDirectory $InstallDir | Out-Null
     & $nssm set $ServiceName DisplayName "Breeze Core" | Out-Null
-    & $nssm set $ServiceName Description "Self-hosted, LAN-first control for Midea air conditioners." | Out-Null
+    & $nssm set $ServiceName Description "Midea air conditioners at home, without anybody's cloud." | Out-Null
     # Low-privilege built-in account (no password, minimal rights).
     & $nssm set $ServiceName ObjectName "NT AUTHORITY\LocalService" "" | Out-Null
     & $nssm set $ServiceName Start SERVICE_AUTO_START | Out-Null
-    # Four stores, not three: the native server also keeps timers.json. Naming
-    # each one explicitly rather than relying on AC_CONFIG_DIR keeps this
-    # readable in `nssm edit BreezeCore`.
     $envExtra = @(
-        "AC_CONFIG=$DataDir\config.json",
-        "AC_DEVICES=$DataDir\devices.json",
-        "AC_PROGRAMS=$DataDir\programs.json",
-        "AC_TIMERS=$DataDir\timers.json"
+        "BREEZE_HOME=$(Join-Path $DataDir 'v5')",
+        "BREEZE_FROM=$DataDir"
     )
-    if ($BehindProxy) {
-        $envExtra += "AC_BEHIND_PROXY=1"
-        $envExtra += "AC_ENROLL_LAN_ONLY=1"
-    }
     $envExtra += $extraEnv
     # Straight into NSSM's REG_MULTI_SZ rather than through `nssm set`: a value
     # with a space or a quote in it would otherwise go through Windows
@@ -558,27 +551,22 @@ function Do-Install {
         # leaving the LAN reachable. Windows decides what counts as
         # "Internet", so verify your units still answer afterwards.
         #
-        # Note this blocks cloud pairing too - that is the one feature that
-        # deliberately talks to Midea, so run `breeze-core pair` before
-        # turning this on, or expect it to fail.
+        # Note this blocks `breeze-core fetch` too, the one thing that talks to
+        # Midea: get your units' keys before turning this on.
         New-NetFirewallRule -DisplayName "Breeze Core egress lockdown" -Direction Outbound -Action Block `
             -Program $exe -RemoteAddress Internet -Profile Any | Out-Null
         Warn "Egress lockdown added (blocks '$exe' to Internet). Verify your units are still reachable."
     }
 
-    # --- Start (only once paired) -----------------------------------------
-    # The server refuses to start without an api_key and says so; starting it
-    # here would just put that message in a log nobody is reading yet.
+    # --- Start --------------------------------------------------------------
     if ($NoStart) {
         Info "Left stopped, as it was before - start it with: nssm start $ServiceName"
-    } elseif (Test-Path (Join-Path $DataDir 'config.json')) {
+    } else {
         Info "Starting service"
         & $nssm start $ServiceName | Out-Null
-        Info "Service '$ServiceName' started, bound to ${BindHost}:$Port"
-    } else {
-        Warn "No config.json yet - pair your units first, then start the service:"
-        Warn "    `"$exe`" pair --out `"$DataDir\config.json`""
-        Warn "    nssm start $ServiceName"
+        Info "Service '$ServiceName' started, listening on ${BindHost}:$Port"
+        if ($BindHost -ne '127.0.0.1') { Info "For a phone or a browser: https://$(Get-LanIPv4):$Port" }
+        Info "Find your air conditioners with: `"$exe`" pair"
     }
 
     Info "Done. Manage with: nssm start/stop/restart/edit $ServiceName  |  logs: $logs\service.log"
@@ -616,7 +604,7 @@ function Do-Reconfigure {
 # firewall rule on a machine that had deliberately been set up proxy-only. So
 # every upgrade quietly undid the hardening. An upgrade now leaves all of that
 # alone and changes only what a new version actually needs: which executable
-# to run.
+# to run, and, coming from 4.x, where its household is.
 
 # Exit codes the installer reads. Anything else is a failure.
 $ExitStopped    = 0    # installed, and now not running
@@ -663,6 +651,17 @@ function Do-Upgrade {
     # Only where the program lives, in case the install moved.
     & $nssm set $ServiceName Application $exe | Out-Null
     & $nssm set $ServiceName AppDirectory $InstallDir | Out-Null
+    # From 4.x: its folder is where the household is, and v5's goes inside it,
+    # behind the same permissions. Everything else in the environment stays.
+    $was = @($params.AppEnvironmentExtra | Where-Object { $_ })
+    if (-not ($was -match '^BREEZE_HOME=')) {
+        $config = @($was -match '^AC_CONFIG=')
+        if ($config.Count) { $DataDir = Split-Path ($config[0] -split '=', 2)[1] }
+        $now = @("BREEZE_HOME=$(Join-Path $DataDir 'v5')", "BREEZE_FROM=$DataDir")
+        $now += @($was | Where-Object { $ManagedEnv -notcontains ($_ -split '=', 2)[0].ToUpperInvariant() })
+        Set-ItemProperty -Path $key -Name AppEnvironmentExtra -Type MultiString -Value ([string[]]$now)
+        Info "The units, devices and programs of 4.x are taken over from $DataDir, which stays as it is"
+    }
 
     if ($Start) {
         & $nssm start $ServiceName | Out-Null

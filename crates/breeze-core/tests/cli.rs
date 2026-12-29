@@ -52,6 +52,8 @@ impl House {
             .env("BREEZE_FROM", self.dir.join("v4"))
             .env("BREEZE_CLI_PROFILE", self.dir.join("login.json"))
             .env_remove("BREEZE_PORT")
+            .env_remove("AC_CONFIG")
+            .env_remove("AC_CONFIG_DIR")
             .stdin(Stdio::null())
             .stdout(Stdio::piped())
             .stderr(Stdio::piped());
@@ -174,6 +176,42 @@ async fn a_house_from_the_command_line() {
     h.good(&format!("revoke {}", id.split(' ').next().unwrap()))
         .await;
     h.good("units").await;
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn a_household_is_found_where_4x_was_told_it_is() {
+    let h = House::new().await;
+    for (name, value) in [
+        ("AC_CONFIG", h.dir.join("v4").join("config.json")),
+        ("AC_CONFIG_DIR", h.dir.join("v4")),
+    ] {
+        let mut c = h.command("serve");
+        let home = h.dir.join(name);
+        let mut c = c
+            .env_remove("BREEZE_FROM")
+            .env(name, value)
+            .env("BREEZE_HOME", &home)
+            .env("BREEZE_PORT", "0")
+            .spawn()
+            .unwrap();
+        // The last thing it writes before it listens.
+        let there = async {
+            while !std::fs::read_to_string(home.join("server.json"))
+                .is_ok_and(|t| t.contains("the-household-key"))
+            {
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            }
+        };
+        let found = tokio::time::timeout(Duration::from_secs(10), there).await;
+        c.kill().unwrap();
+        c.wait().unwrap();
+        found.unwrap_or_else(|_| panic!("not by {name}"));
+        assert!(
+            std::fs::read_to_string(home.join("units.json"))
+                .unwrap()
+                .contains("Bedroom")
+        );
+    }
 }
 
 #[tokio::test(flavor = "multi_thread")]

@@ -82,7 +82,7 @@ pub fn here(s: &Settings) -> Said<Kept<Server>> {
 }
 
 /// Where it listens, as seen from here.
-fn at(s: &Settings, known: &Server) -> SocketAddr {
+pub fn at(s: &Settings, known: &Server) -> SocketAddr {
     let mut at = known.at.parse().unwrap_or(s.at);
     if at.ip().is_unspecified() {
         at.set_ip([127, 0, 0, 1].into());
@@ -132,9 +132,13 @@ pub async fn ours(s: &Settings) -> Said<Client> {
         "command line on {}",
         name.as_deref().unwrap_or("the server")
     );
-    let p = pair(&url, &known.api_key, &label, &me)
-        .await
-        .map_err(|e| format!("{e}. Is it running? (systemctl status breeze-core)"))?;
+    let p = pair(&url, &known.api_key, &label, &me).await.map_err(|e| {
+        let look = match cfg!(windows) {
+            true => "services.msc: Breeze Core",
+            false => "systemctl status breeze-core",
+        };
+        format!("{e}. Is it running? ({look})")
+    })?;
     admin(s)?.approve(&p.code).await.map_err(text)?;
     while !p.approved().await.map_err(text)? {
         breeze_client::sleep(50).await;
