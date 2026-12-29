@@ -17,14 +17,10 @@ relative.
 
 A named control payload and nothing more. "Night", "Away", "Film".
 
-```sh
-curl -X POST http://server:8420/api/programs \
-  -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"name": "Night", "kind": "favourite",
-       "unit_ids": ["153931628470980"],
-       "favourite": {"operational_mode": "COOL", "target_temperature": 24,
-                     "fan_speed": 40}}'
+```http
+POST /api/programs
+{"name": "Night", "kind": "favourite", "unit_ids": ["153931628470980"],
+ "favourite": {"operational_mode": "COOL", "target_temperature": 24, "fan_speed": 40}}
 ```
 
 Apply it with `POST /api/programs/{id}/apply`. Nothing happens on its own.
