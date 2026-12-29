@@ -99,7 +99,7 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
 
 .choice { display: flex; gap: 4px; padding: 4px; border-radius: 16px; background: var(--well); }
 .choice button { flex: 1 1 0; flex-direction: column; gap: .15rem; min-width: 0; padding: .45rem .1rem; border-radius: 12px; background: none; color: var(--soft); font-size: .8rem; }
-.choice button span { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.choice button span { max-width: 100%; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice [aria-pressed="true"] { background: var(--card); color: var(--tone, var(--accent)); box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
 
 /* ---- the frame ---- */

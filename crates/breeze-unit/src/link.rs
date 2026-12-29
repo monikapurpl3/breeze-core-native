@@ -53,7 +53,7 @@ impl Default for Timing {
             handshake: 2_000,
             sends: 3,
             idle: 9_000,
-            watched: 3_000,
+            watched: 5_000,
             base: 10_000,
             session: 12 * 3_600_000,
             retry: 1_000,

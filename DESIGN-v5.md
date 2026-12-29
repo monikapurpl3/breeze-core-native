@@ -40,6 +40,9 @@ it is microseconds here: 4.4.0 used 17.5 s of processor time in five days.
 | state fresh | 0.72 s | 0.75 s |
 | the first state after the server starts | ~1.8 s | 1.35 s |
 
+Through the web UI, on a real unit, from the tap: on the screen at once, done
+by the unit after 0.78 s, and on another browser's screen in the same moment.
+
 Of 22 changes in a row, 20 took 741-758 ms, one 803 and one, where the unit
 ignored a request, 2.2 s. A change that meets a routine read waits for it
 first: at most one exchange, about one time in thirteen.
@@ -49,7 +52,7 @@ first: at most one exchange, about one time in thirteen.
 - **`breeze-unit`** (exists): the wire format without allocation, and the
   connection as a state machine that does no I/O and has no clock, so that
   every rule above is tested in virtual time. A small task runs it on a
-  socket. The connection is always open and the state read every 9 s (3 while
+  socket. The connection is always open and the state read every 9 s (5 while
   somebody looks), so a change never waits for a read. A dead connection costs
   a retry, not an error.
 - **One thread, tasks, no locks**: tokio's current-thread runtime. Units are
