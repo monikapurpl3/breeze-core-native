@@ -72,7 +72,7 @@ pub async fn pair(s: &Settings, a: &Args) -> Said<()> {
         keyless += usize::from(v["has_v3_credentials"] != true && f["version"] != "V2");
     }
     if keyless > 0 {
-        println!("\nA unit of today does nothing without a key, and only Midea has it.");
+        println!("\nMost units do nothing without a key, and only Midea has it.");
         if !quiet && sure("Fetch it now, with the account of the app the unit is paired with?") {
             fetch(s, a).await?;
         } else {
@@ -153,7 +153,13 @@ pub async fn fetch(s: &Settings, a: &Args) -> Said<()> {
             .ok_or("say which account: --account someone@example.org")?,
     };
     let from = match a.value("cloud") {
-        Some(n) => cloud(n)?,
+        Some(n) => {
+            let from = cloud(n)?;
+            if !from.knows(&account).await.map_err(text)? {
+                return Err(format!("{} does not know that account", from.name()));
+            }
+            from
+        }
         None => whose(&account).await.map_err(text)?,
     };
     println!("{} has that account.", from.name());

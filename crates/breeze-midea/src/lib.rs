@@ -45,7 +45,8 @@ impl fmt::Display for Error {
         match self {
             Error::Unreachable(e) => write!(f, "Midea could not be asked: {e}"),
             Error::Refused {
-                code: 3101 | 3102, ..
+                code: 3101 | 3102 | 10004,
+                ..
             } => write!(
                 f,
                 "Midea did not accept that account or password. It has to be the account of the app the unit is paired with"
