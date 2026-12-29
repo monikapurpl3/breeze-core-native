@@ -157,6 +157,27 @@ logs in and asks. Release builds, on a freshly started Android 16 emulator
   nothing on Android. Filmed, it was not visibly quicker than the WebView. Not
   for now. It draws the same Dioxus code, so it can be looked at again when it
   is done.
+And then the whole app, 3.0 with everything 2.6.1 does, against 2.6.1. The
+same emulator, freshly started; the same household of three pretend units,
+2.6.1 at its 4.4.0 and 3.0 at its v5; eleven cold starts of each, the middle
+one.
+
+| | 2.6.1 | 3.0 |
+|---|---|---|
+| start, until the first picture | 839 ms | **634 ms** |
+| what is in it | an empty page | the household, as it was last time |
+| memory | 84 MB | **31 MB** |
+| APK, for three kinds of processor | 61.5 MB | **16.6 MB** |
+| permissions, with those the libraries bring along | 8 | 3 |
+
+- The core is not what takes time: its library is loaded, its files are read
+  and the first screen, household and all, is there 5 to 15 ms after it was
+  asked for. The rest is Android opening a window, and drawing.
+- A page with one unit costs some 70 ms the first time. The first version made
+  three of them, for swiping, before it showed one: 731 ms. Now the
+  neighbours are made once the first is on the screen, and the digits of the
+  temperature are made to roll only when they first do.
+
 - The first empty app I measured was a debug build, which is what Dioxus's
   tool makes unless told otherwise. It took twice as long as the release.
 - 2.6.1's saved logins can be read by another app with the same id: the
@@ -241,5 +262,6 @@ end nobody had to pair, type or press anything. On the way there:
 - `ml-dsa` and `ml-kem`, the post-quantum halves, have not been audited by
   anybody independent. Every use is paired with Ed25519 or X25519, so breaking
   them alone gains nothing.
-- How any of this does on a real phone, and with how much memory once there is
-  a whole app. An emulator is good for comparing two, not for the numbers.
+- How any of this does on a real phone. An emulator is good for comparing two,
+  not for the numbers.
+- The app in a car, on a phone with a real hinge, and looking for new units.
