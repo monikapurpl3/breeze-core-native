@@ -4,6 +4,7 @@
 //! itself, again whenever that is needed, and asks or listens. What it asks
 //! and hears is [`breeze_api`]'s.
 
+mod admin;
 mod live;
 mod old;
 mod pairing;
@@ -26,6 +27,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
+pub use admin::Admin;
 pub use live::{Event, Live};
 pub use old::Old;
 pub use pairing::{Pairing, pair, upgrade};

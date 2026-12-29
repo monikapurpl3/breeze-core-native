@@ -7,7 +7,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use breeze_api::{Control, Curve, Kind, Mode, Program, Wish};
-use breeze_client::{Client, Error, Event, Old, Profile, pair, upgrade};
+use breeze_client::{Admin, Client, Error, Event, Old, Profile, pair, upgrade};
 use breeze_login::keys::Identity;
 use breeze_server::api::App;
 use breeze_server::door::Legacy;
@@ -178,6 +178,38 @@ fn pair_ask_and_listen() {
         for l in &mut left {
             l.await.unwrap();
         }
+    });
+}
+
+#[test]
+fn the_admin_lets_in_and_puts_out() {
+    local(async {
+        let h = home().await;
+        let me = Identity::new();
+        let p = pair(&h.url, KEY, "Tablet", &me).await.unwrap();
+        // On the server itself, without encryption.
+        let admin = Admin::new(&h.url.replace("https", "http"), KEY, None).unwrap();
+        assert!(admin.approve("WRONGWRO").await.is_err());
+        // As people type them.
+        assert_eq!(
+            admin
+                .approve(&format!(" {} ", p.code.to_lowercase()))
+                .await
+                .unwrap(),
+            "Tablet"
+        );
+        let c = Client::new(&p.finish().await.unwrap(), again(&me)).unwrap();
+        c.units().await.unwrap();
+        let all = admin.devices().await.unwrap();
+        assert_eq!(
+            all.iter()
+                .map(|d| (&d.label[..], d.auth_version))
+                .collect::<Vec<_>>(),
+            [("Tablet", 3), ("Old", 1), ("Newer", 2)]
+        );
+        assert!(all[0].last_used.is_some());
+        admin.revoke(&all[0].id).await.unwrap();
+        assert!(c.units().await.unwrap_err().is_stranger());
     });
 }
 

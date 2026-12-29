@@ -2,14 +2,22 @@ use std::env::var;
 use std::path::PathBuf;
 use std::process::ExitCode;
 
+use breeze_client::Admin;
 use breeze_server::door::Legacy;
-use breeze_server::log;
+use breeze_server::keep::{Kept, Server};
 use breeze_server::start::{Settings, run};
+use breeze_server::{clock, log, tls};
 
 const HELP: &str = "\
 breeze-core: control Midea air conditioners at home
 
-  breeze-core serve    run the server
+  breeze-core serve         run the server
+
+On the server itself, with sudo if need be:
+  breeze-core approve CODE  let in the device that shows this code
+  breeze-core devices       the devices that may log in
+  breeze-core revoke ID     put one out; the beginning of its id is enough
+  breeze-core api-key       show the household's key, to type into a new device
 
 Settings, from the environment:
   BREEZE_HOST          the address to listen on (127.0.0.1)
@@ -70,9 +78,82 @@ fn settings() -> Result<Settings, String> {
     })
 }
 
+/// The commands for a server that is running on this machine.
+async fn admin(s: &Settings, args: &[String]) -> Result<(), String> {
+    let known: Kept<Server> = Kept::open(&s.home, "server.json").map_err(|e| e.to_string())?;
+    if known.api_key.is_empty() {
+        return Err(format!("no server has run with {} yet", s.home.display()));
+    }
+    let one = |what: &str| {
+        args.get(1)
+            .cloned()
+            .ok_or(format!("say which: breeze-core {what}"))
+    };
+    if args[0] == "api-key" {
+        println!("{}", known.api_key);
+        return Ok(());
+    }
+    let host = if s.at.ip().is_unspecified() {
+        [127, 0, 0, 1].into()
+    } else {
+        s.at.ip()
+    };
+    let at = std::net::SocketAddr::new(host, s.at.port());
+    // On this machine it needs no encryption; at another of its addresses it
+    // does, and we know its key.
+    let (url, pin) = match (host.is_loopback(), &s.cert) {
+        (true, _) => (format!("http://{at}"), None),
+        (false, None) => {
+            let (_, key) =
+                tls::config(&known.tls_cert, &known.tls_key).map_err(|e| e.to_string())?;
+            (format!("https://{at}"), Some(key))
+        }
+        (false, Some(_)) => (format!("https://{at}"), None),
+    };
+    let server = Admin::new(&url, &known.api_key, pin).map_err(|e| e.to_string())?;
+    let said = |e: breeze_client::Error| e.to_string();
+    match &args[0][..] {
+        "approve" => {
+            let label = server.approve(&one("approve CODE")?).await.map_err(said)?;
+            println!("{label} may log in now.");
+        }
+        "devices" => {
+            for d in server.devices().await.map_err(said)? {
+                let seen = d
+                    .last_used
+                    .map_or("never".into(), |t| clock::text(t as i64).replace('T', " "));
+                let old = if d.auth_version < 3 {
+                    format!("  (4.x login, v{})", d.auth_version)
+                } else {
+                    String::new()
+                };
+                println!(
+                    "{:<16}  {:<24}  last seen {seen}{old}",
+                    d.id.get(..16).unwrap_or(&d.id),
+                    d.label
+                );
+            }
+        }
+        _ => {
+            let begin = one("revoke ID")?;
+            let all = server.devices().await.map_err(said)?;
+            let mut like = all.iter().filter(|d| d.id.starts_with(&begin));
+            let (Some(d), None) = (like.next(), like.next()) else {
+                return Err(format!(
+                    "{begin:?} is not the beginning of exactly one id; see breeze-core devices"
+                ));
+            };
+            server.revoke(&d.id).await.map_err(said)?;
+            println!("{} is out.", d.label);
+        }
+    }
+    Ok(())
+}
+
 fn main() -> ExitCode {
-    match std::env::args().nth(1).as_deref() {
-        Some("serve") => {}
+    let args: Vec<String> = std::env::args().skip(1).collect();
+    match args.first().map(|a| &a[..]) {
+        Some("serve" | "approve" | "devices" | "revoke" | "api-key") => {}
         Some("version" | "--version") => {
             println!("breeze-core {}", breeze_server::api::VERSION);
             return ExitCode::SUCCESS;
@@ -82,16 +163,20 @@ fn main() -> ExitCode {
             return ExitCode::from(2);
         }
     }
-    let run = settings().and_then(|s| {
+    let done = settings().and_then(|s| {
         let runtime = tokio::runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .map_err(|e| e.to_string())?;
-        tokio::task::LocalSet::new()
-            .block_on(&runtime, run(s))
-            .map_err(|e| e.to_string())
+        let go = async move {
+            match args[0] == "serve" {
+                true => run(s).await.map_err(|e| e.to_string()),
+                false => admin(&s, &args).await,
+            }
+        };
+        tokio::task::LocalSet::new().block_on(&runtime, go)
     });
-    match run {
+    match done {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {
             eprintln!("breeze-core: {e}");
