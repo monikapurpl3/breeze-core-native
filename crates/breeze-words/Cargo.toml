@@ -9,5 +9,8 @@ repository.workspace = true
 [dependencies]
 breeze-api = { path = "../breeze-api" }
 
+[dev-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
+
 [build-dependencies]
 serde_json = { version = "1", features = ["preserve_order"] }
