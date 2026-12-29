@@ -1,5 +1,8 @@
 {
  "appStranger": "Strežnik tega telefona ne spusti več noter. Znova ga seznani.",
  "appKeyHelper": "Na strežniku ga pokaže breeze-core api-key.",
- "appApproveHow": "Na strežniku zaženi {command}. Ali na napravi, ki je že seznanjena: Nastavitve, nato »Spusti napravo noter«."
+ "appApproveHow": "Na strežniku zaženi {command}. Ali na napravi, ki je že seznanjena: Nastavitve, nato »Spusti napravo noter«.",
+ "appRepairBody": "Telefon dobi novo kodo. Prijava, ki jo ima zdaj, velja, dokler nova ni odobrena.",
+ "appLegalese": "AGPL-3.0-or-later. Odjemalec za vaš lastni strežnik Breeze Core. Ta telefon se prijavlja s ključi, ki ga nikoli ne zapustijo.",
+ "appBack": "Nazaj"
 }

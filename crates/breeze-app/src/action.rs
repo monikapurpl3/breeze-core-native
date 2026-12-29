@@ -1,6 +1,6 @@
 //! What somebody can do.
 
-use breeze_api::Control;
+use breeze_api::{Control, Program};
 use serde::{Deserialize, Serialize};
 
 use crate::keep::Likes;
@@ -30,6 +30,9 @@ pub enum Action {
     PairAgain,
     /// Back from the code, or from adding another server.
     Leave,
+    /// Pair with the same server once more. The old login is good until there
+    /// is a new one.
+    RePair,
     /// Begin to add another server.
     AddServer,
     ToServer {
@@ -63,6 +66,22 @@ pub enum Action {
         choice: Choice,
     },
     CancelTimer {
+        id: String,
+    },
+
+    /// A new one if it has no id.
+    SaveProgram {
+        program: Program,
+    },
+    ApplyProgram {
+        id: String,
+    },
+    /// A schedule or a curve, whether it runs.
+    RunProgram {
+        id: String,
+        on: bool,
+    },
+    DeleteProgram {
         id: String,
     },
 

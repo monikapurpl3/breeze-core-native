@@ -4,6 +4,7 @@
 //! something take it in the alphabetical order of the names in them. They are written in
 //! `words/`, and `build.rs` makes the functions.
 
+pub mod program;
 pub mod unit;
 pub mod when;
 
@@ -70,6 +71,16 @@ impl Language {
             }
         };
         wanted.into_iter().find_map(known).unwrap_or_default()
+    }
+
+    /// `23.5°`, in what its owner measures in.
+    pub fn degrees(self, celsius: f64, fahrenheit: bool) -> String {
+        let t = if fahrenheit {
+            celsius * 9.0 / 5.0 + 32.0
+        } else {
+            celsius
+        };
+        self.decimal(t) + "°"
     }
 
     /// A number with one decimal, as it is written there.

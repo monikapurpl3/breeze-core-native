@@ -8,7 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 use breeze_api::{Abilities, Control, Household, Program, Unit, Wish};
 use breeze_client::{Card, Client, Error, Event};
 use breeze_words::unit::refusal;
-use breeze_words::{Language, when};
+use breeze_words::{Language, program, when};
 use serde_json::{Value, json};
 use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
@@ -17,7 +17,7 @@ use crate::action::{Action, Choice};
 use crate::keep::{self, Last, Likes, Login, Secrets, Server, Servers};
 use crate::link::{self, Heard, Tell};
 use crate::names::suggest;
-use crate::screen::{self, Code, Note, Screen, ServerRow, Stage, Welcome};
+use crate::screen::{self, Code, Note, ProgramRow, Screen, ServerRow, Stage, Welcome};
 
 /// The phone.
 pub trait Shell: Send + Sync + 'static {
@@ -50,6 +50,7 @@ enum Msg {
         said: Result<Option<String>, String>,
         look: bool,
     },
+    Saved(String),
     Household(String, Household),
 }
 
@@ -67,7 +68,7 @@ impl App {
             .expect("a thread");
         let (tell, hear) = unbounded_channel();
         let (say, news) = unbounded_channel();
-        let mut core = Core::new(dir, words(wanted), shell, tell.clone(), say);
+        let mut core = Core::new(dir, wanted.to_vec(), shell, tell.clone(), say);
         let first = core.screen();
         core.shown = first.clone();
         runtime.spawn(core.run(hear, news));
@@ -106,6 +107,8 @@ struct Core {
     shown: Screen,
 
     words: Language,
+    /// What the phone speaks, best first.
+    wanted: Vec<String>,
     likes: Likes,
     servers: Servers,
     stage: Stage,
@@ -115,6 +118,7 @@ struct Core {
     code: Option<Code>,
     note: Option<Note>,
     notes: u64,
+    saved: u64,
 
     unlocked: bool,
     /// Whether the app is in front.
@@ -141,7 +145,7 @@ struct Core {
 impl Core {
     fn new(
         dir: PathBuf,
-        words: Language,
+        wanted: Vec<String>,
         shell: Arc<dyn Shell>,
         tell: UnboundedSender<Msg>,
         news: Tell,
@@ -154,7 +158,8 @@ impl Core {
             tell,
             news,
             shown: Screen::default(),
-            words,
+            words: Language::default(),
+            wanted,
             servers: Servers::default(),
             stage: Stage::Starting,
             welcome: Welcome {
@@ -165,6 +170,7 @@ impl Core {
             code: None,
             note: None,
             notes: 0,
+            saved: 0,
             unlocked: false,
             looking: true,
             visit: 0,
@@ -180,6 +186,7 @@ impl Core {
             seen: last.seen,
             noted: 0,
         };
+        c.speak();
         if !last.server.is_empty() {
             // Enough of the server to show; its login follows.
             c.servers.active = Some(last.server.clone());
@@ -255,6 +262,15 @@ impl Core {
             let id = |c: &Card| self.can.get(&c.unit.id);
             screen::Card::new(c, id(c), &self.timers.1, passed, self.words)
         };
+        let name = |id: &str| {
+            let c = self.cards.iter().find(|c| c.unit.id == id)?;
+            Some(&c.unit.name[..])
+        };
+        let program = |p: &Program| ProgramRow {
+            what: program::summary(self.words, self.likes.fahrenheit, p),
+            units: program::units(self.words, p, name),
+            program: p.clone(),
+        };
         Screen {
             stage: self.stage,
             welcome: self.welcome.clone(),
@@ -265,6 +281,8 @@ impl Core {
             units: self.cards.iter().map(card).collect(),
             seen: self.seen.clone(),
             note: self.note.clone(),
+            programs: self.programs.iter().map(program).collect(),
+            saved: self.saved,
             servers: self.servers.all.iter().map(row).collect(),
             likes: self.likes.clone(),
         }
@@ -550,6 +568,7 @@ impl Core {
                     self.look_again();
                 }
             }
+            Msg::Saved(server) if self.is_at(&server) => self.saved += 1,
             Msg::Household(server, h) if self.is_at(&server) => self.take(unix(), h),
             _ => {}
         }
@@ -572,6 +591,7 @@ impl Core {
             self.likes = Likes::from_2x(m);
             keep::write(&self.dir, "likes.json", &self.likes);
             self.seen = keep::seen_in_2x(m);
+            self.speak();
         }
         let was = self.servers.active.clone();
         self.servers = Servers::read(s);
@@ -606,12 +626,28 @@ impl Core {
                     self.connect();
                 }
             }
-            Action::Language { wanted } => self.words = words(&wanted),
+            Action::Language { wanted } => {
+                self.wanted = wanted;
+                self.speak();
+            }
             Action::Pair { url, key, label } => self.pair(url, key, label),
             Action::PairAgain => {
                 if let Some((url, key, label)) = self.typed.clone() {
                     self.pair(url, key, label);
                 }
+            }
+            Action::RePair => {
+                let Some(s) = self.servers.active() else {
+                    return;
+                };
+                let (urls, key) = match &s.login {
+                    Login::V3 { profile, .. } => (&profile.urls, &profile.api_key),
+                    Login::Old { urls, api_key, .. } => (urls, api_key),
+                };
+                let (url, key, label) = (urls[0].clone(), key.clone(), s.label.clone());
+                self.remember(true);
+                self.welcome.adding = true;
+                self.pair(url, key, label);
             }
             Action::Leave => {
                 (self.code, self.typed) = (None, None);
@@ -706,11 +742,57 @@ impl Core {
                     Ok(Some(said.into()))
                 });
             }
+            Action::SaveProgram { program } => {
+                let (tell, server) = (self.tell.clone(), self.here());
+                self.go(true, move |c, _| async move {
+                    c.save(&program).await?;
+                    let _ = tell.send(Msg::Saved(server));
+                    Ok(None)
+                });
+            }
+            Action::ApplyProgram { id } => {
+                let p = self.programs.iter().find(|p| p.id == id);
+                let name = p.map(|p| p.name.clone()).unwrap_or_default();
+                self.go(true, move |c, l| async move {
+                    c.apply(&id).await?;
+                    Ok(Some(l.programs_applied(name)))
+                });
+            }
+            Action::RunProgram { id, on } => {
+                // It is shown at once, and if it did not work, as it was.
+                let Some(p) = self.programs.iter_mut().find(|p| p.id == id) else {
+                    return;
+                };
+                p.enabled = on;
+                let p = p.clone();
+                let (tell, server) = (self.tell.clone(), self.here());
+                self.go(true, move |c, _| async move {
+                    let done = c.save(&p).await;
+                    if done.is_err()
+                        && let Ok(h) = c.household().await
+                    {
+                        let _ = tell.send(Msg::Household(server, h));
+                    }
+                    done.map(|_| None)
+                });
+            }
+            Action::DeleteProgram { id } => self.go(true, move |c, _| async move {
+                c.delete_program(&id).await?;
+                Ok(None)
+            }),
             Action::Likes { likes } => {
                 self.likes = likes;
                 keep::write(&self.dir, "likes.json", &self.likes);
+                self.speak();
             }
         }
+    }
+
+    /// The language chosen for the app, or else the phone's.
+    fn speak(&mut self) {
+        let own = self.likes.language.iter();
+        let all: Vec<String> = own.chain(&self.wanted).cloned().collect();
+        self.words = words(&all);
     }
 
     /// Ask the server for something, and say what came of it.

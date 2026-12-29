@@ -1,5 +1,8 @@
 {
  "appStranger": "The server no longer lets this phone in. Pair it again.",
  "appKeyHelper": "On the server, breeze-core api-key shows it.",
- "appApproveHow": "On the server, run {command}. Or on a device that is already in: Settings, then “Let a device in”."
+ "appApproveHow": "On the server, run {command}. Or on a device that is already in: Settings, then “Let a device in”.",
+ "appRepairBody": "The phone gets a new code. The login it has now stays good until the new one is approved.",
+ "appLegalese": "AGPL-3.0-or-later. A client for a Breeze Core server of your own. This phone signs in with keys that never leave it.",
+ "appBack": "Back"
 }

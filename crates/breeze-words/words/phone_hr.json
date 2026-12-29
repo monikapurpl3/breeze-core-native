@@ -1,5 +1,8 @@
 {
  "appStranger": "Poslužitelj više ne pušta ovaj mobitel. Upari ga ponovno.",
  "appKeyHelper": "Na poslužitelju ga prikazuje breeze-core api-key.",
- "appApproveHow": "Na poslužitelju pokreni {command}. Ili na uređaju koji je već uparen: Postavke, pa „Pusti uređaj”."
+ "appApproveHow": "Na poslužitelju pokreni {command}. Ili na uređaju koji je već uparen: Postavke, pa „Pusti uređaj”.",
+ "appRepairBody": "Telefon dobiva novi kôd. Prijava koju sada ima vrijedi dok se nova ne odobri.",
+ "appLegalese": "AGPL-3.0-or-later. Klijent za vaš vlastiti poslužitelj Breeze Core. Ovaj se telefon prijavljuje ključevima koji ga nikad ne napuštaju.",
+ "appBack": "Natrag"
 }

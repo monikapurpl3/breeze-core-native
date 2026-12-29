@@ -64,6 +64,15 @@ pub(crate) async fn stay(server: Server, ready: Option<Arc<Client>>, visit: u64,
             say(Heard::Stranger);
             return;
         }
+        // A 4.x server that broke off, or says no, may be a v5 one from now on:
+        // in again from the beginning. The first no is not worth a word.
+        if client.as_ref().is_some_and(|c| c.is_old()) {
+            client = None;
+            if breaks == 0 && matches!(e, Error::Refused { .. }) {
+                breaks = 1;
+                continue;
+            }
+        }
         breaks += 1;
         if !say(Heard::Broke(e, breaks)) {
             return;

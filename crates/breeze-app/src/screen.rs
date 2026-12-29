@@ -1,7 +1,7 @@
 //! What there is to show, ready to be drawn. Whoever draws it decides
 //! nothing.
 
-use breeze_api::{Mode, Swing};
+use breeze_api::{Mode, Program, Swing};
 use breeze_client::Card as Inner;
 use breeze_words::{Language, when};
 use serde::Serialize;
@@ -34,6 +34,10 @@ pub struct Screen {
     /// The unit that was on the screen last.
     pub seen: Option<String>,
     pub note: Option<Note>,
+    pub programs: Vec<ProgramRow>,
+    /// Counts up when something that was filled in has been taken: then it
+    /// can be put away.
+    pub saved: u64,
     pub servers: Vec<ServerRow>,
     pub likes: Likes,
 }
@@ -75,6 +79,16 @@ pub struct ServerRow {
     /// 2 is a login to a server that is still 4.x.
     pub login: u8,
     pub active: bool,
+}
+
+/// A favourite, a schedule or a curve.
+#[derive(Debug, Clone, PartialEq, Serialize)]
+pub struct ProgramRow {
+    /// As the server has it, to be filled in and sent back.
+    pub program: Program,
+    /// What it does, a line for each of its times, and for which units.
+    pub what: String,
+    pub units: String,
 }
 
 /// A unit.

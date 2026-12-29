@@ -2,7 +2,8 @@
 
 use breeze_api::{Control, Curve, Entry, Kind, Mode, Point, Program, Swing, minutes};
 use breeze_words::Language;
-use breeze_words::unit::{fan_name, mode_name, swing_name};
+use breeze_words::program as say;
+use breeze_words::unit::mode_name;
 use breeze_words::when;
 use dioxus::prelude::*;
 
@@ -12,73 +13,20 @@ use crate::unit::{Fan, PowerSwitch};
 
 /// A scene in a line: "cool, 24°, fan auto, flaps both".
 fn scene(house: House, c: &Control) -> String {
-    let l = house.words();
-    if c.power_state == Some(false) {
-        return l.scene_off().into();
-    }
-    let mut all = Vec::new();
-    all.extend(c.operational_mode.map(|m| mode_name(l, m).to_string()));
-    all.extend(c.target_temperature.map(|t| house.degrees(t)));
-    all.extend(c.fan_speed.map(|f| l.scene_fan(fan_name(l, f as u8))));
-    all.extend(
-        c.swing_mode
-            .filter(|s| *s != Swing::Off)
-            .map(|s| l.scene_flaps(swing_name(l, s))),
-    );
-    all.extend((c.eco == Some(true)).then(|| l.label_eco().into()));
-    all.extend((c.turbo == Some(true)).then(|| l.label_turbo().into()));
-    if all.is_empty() {
-        l.programs_empty_scene().into()
-    } else {
-        all.join(", ")
-    }
+    say::scene(house.words(), house.likes.read().fahrenheit, c)
 }
 
 fn summary(house: House, p: &Program) -> String {
-    let l = house.words();
-    match (p.kind, &p.favourite, &p.curve) {
-        (Kind::Favourite, Some(f), _) => scene(house, f),
-        (Kind::Favourite, None, _) => l.programs_empty_scene().into(),
-        (Kind::Schedule, ..) if p.schedule.is_empty() => l.programs_no_times().into(),
-        (Kind::Schedule, ..) => {
-            let one = |e: &Entry| {
-                format!(
-                    "{} {}: {}",
-                    when::days(l, &e.days),
-                    e.time,
-                    scene(house, &e.settings)
-                )
-            };
-            p.schedule.iter().map(one).collect::<Vec<_>>().join("\n")
-        }
-        (Kind::Curve, _, Some(c)) if !c.points.is_empty() => {
-            let t = c.points.iter().map(|p| p.temperature);
-            let (low, high) = t.fold((f64::MAX, f64::MIN), |(a, b), t| (a.min(t), b.max(t)));
-            let range = l.programs_curve_range(house.degrees(high), house.degrees(low));
-            format!("{}, {range}", mode_name(l, c.operational_mode))
-        }
-        (Kind::Curve, ..) => l.programs_no_points().into(),
-    }
+    say::summary(house.words(), house.likes.read().fahrenheit, p)
 }
 
 /// The units it is for, by name.
 fn meant(house: House, p: &Program) -> String {
-    let l = house.words();
-    if p.unit_ids.is_empty() {
-        return l.program_all_units().into();
-    }
     let cards = house.cards.read();
-    let name = |id: &String| {
-        cards
-            .iter()
-            .find(|c| c.unit.id == *id)
-            .map(|c| c.unit.name.clone())
-    };
-    p.unit_ids
-        .iter()
-        .filter_map(name)
-        .collect::<Vec<_>>()
-        .join(", ")
+    say::units(house.words(), p, |id| {
+        let c = cards.iter().find(|c| c.unit.id == id)?;
+        Some(&c.unit.name[..])
+    })
 }
 
 fn fresh() -> Program {

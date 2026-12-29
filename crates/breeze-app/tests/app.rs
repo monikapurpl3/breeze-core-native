@@ -436,7 +436,7 @@ fn a_login_from_2x_becomes_a_new_one() {
         ("v1", ("token", "secret")),
         (
             "v2",
-            ("seed", "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU="),
+            ("seed", "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU"),
         ),
     ] {
         let mut m: HashMap<String, String> = HashMap::from([
@@ -462,6 +462,76 @@ fn a_login_from_2x_becomes_a_new_one() {
         h.app.unlocked(Secrets::Kept(kept));
         h.until("home again", |s| !s.stale);
     }
+}
+
+/// Enough of a 4.x server to be at home with: it knows its paths, and nothing
+/// of v3. Dropping the sender ends it, and every connection to it.
+fn four(l: std::net::TcpListener) -> (Sender<()>, std::thread::JoinHandle<()>) {
+    use std::io::{Read as _, Write as _};
+    let (stop, stopped) = channel::<()>();
+    l.set_nonblocking(true).unwrap();
+    let t = std::thread::spawn(move || {
+        let mut open = Vec::new();
+        while stopped.try_recv() != Err(std::sync::mpsc::TryRecvError::Disconnected) {
+            let Ok((mut c, _)) = l.accept() else {
+                std::thread::sleep(Duration::from_millis(5));
+                continue;
+            };
+            c.set_nonblocking(false).unwrap();
+            let mut b = [0; 4096];
+            let n = c.read(&mut b).unwrap_or(0);
+            let asked = String::from_utf8_lossy(&b[..n]).to_string();
+            let unit = json!({"id": BEDROOM, "name": "Bedroom", "ip": "127.0.0.1"});
+            let (status, body) = match asked.split(' ').nth(1).unwrap_or_default() {
+                "/api/units" | "/api/programs" => (200, json!([])),
+                "/api/units/state" => (200, json!({"states": [], "errors": [unit]})),
+                p if p.starts_with("/api/timers") => (200, json!([])),
+                "/api/units/stream" => {
+                    let _ = c.write_all(
+                        b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\n\r\n: hello\n\n",
+                    );
+                    open.push(c);
+                    continue;
+                }
+                _ => (404, json!({"detail": "Not Found"})),
+            };
+            let body = body.to_string();
+            let _ = write!(
+                c,
+                "HTTP/1.1 {status} X\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
+    });
+    (stop, t)
+}
+
+#[test]
+fn a_server_that_becomes_v5_while_the_app_is_open() {
+    let dir = Folder::new();
+    // Its folder, as it will find it.
+    drop(Server::new(&dir));
+    std::fs::remove_dir_all(dir.join("v5")).unwrap();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (stop, thread) = four(l);
+    let mut h = Held::start(dir.join("phone"));
+    h.app.unlocked(Secrets::From2x(HashMap::from([
+        ("profile_index".into(), r#"["x"]"#.into()),
+        ("p_x_url".into(), format!("http://127.0.0.1:{port}")),
+        ("p_x_api_key".into(), KEY.into()),
+        ("p_x_token".into(), "secret".into()),
+    ])));
+    h.until("the old one", |s| !s.stale && s.units.len() == 1);
+    assert_eq!(h.now.servers[0].login, 1);
+    drop(stop);
+    thread.join().unwrap();
+    let _s = Server::at(&dir, port);
+    h.until("the new one", |s| {
+        // Nobody is told to do anything about it.
+        assert!(s.lost.is_none(), "{:?}", s.lost);
+        s.servers[0].login == 3 && !s.stale && s.units.len() == 2
+    });
 }
 
 #[test]
@@ -505,4 +575,81 @@ fn what_goes_wrong_while_pairing_is_said() {
     h.until("welcome again", |s| {
         s.stage == Stage::Welcome && s.code.is_none()
     });
+}
+
+#[test]
+fn a_program_from_the_form_to_the_room() {
+    let dir = Folder::new();
+    let s = Server::new(&dir);
+    let mut h = Held::paired(dir.join("phone"), &s);
+    h.until("the unit", |s| s.units[0].known);
+    // As the form sends it.
+    let warm: Action = serde_json::from_value(json!({"do": "save_program", "program": {
+        "name": "Warm", "kind": "favourite", "unit_ids": [BEDROOM],
+        "favourite": {"power_state": true, "operational_mode": "HEAT", "target_temperature": 23.5}}}))
+    .unwrap();
+    h.app.act(warm);
+    h.until("saved", |s| s.saved == 1);
+    let p = h.until("listed", |s| s.programs.len() == 1).programs[0].clone();
+    assert_eq!(
+        (&p.what[..], &p.units[..], p.program.enabled),
+        ("heat, 23.5°", "Bedroom", true)
+    );
+    h.app.act(Action::ApplyProgram {
+        id: p.program.id.clone(),
+    });
+    h.until("warm", |s| {
+        s.units[0].target == 23.5 && s.units[0].mode == Mode::Heat
+    });
+    h.until("said", |s| {
+        s.note.as_ref().is_some_and(|n| n.text.contains("Warm"))
+    });
+
+    // One that is no good is said to be, and not taken.
+    let mut bad = p.program.clone();
+    bad.favourite.as_mut().unwrap().target_temperature = Some(99.0);
+    h.app.act(Action::SaveProgram { program: bad });
+    let n = h.now.note.as_ref().unwrap().n;
+    h.until("refused", |s| {
+        s.note.as_ref().is_some_and(|m| m.n > n && m.bad)
+    });
+    assert_eq!(h.now.saved, 1);
+
+    // In a language of its own, whatever the phone speaks.
+    h.app.act(Action::Likes {
+        likes: Likes {
+            language: Some("hr".into()),
+            fahrenheit: true,
+            ..Likes::default()
+        },
+    });
+    h.until("Croatian", |s| s.programs[0].what == "grijanje, 74,3°");
+
+    h.app.act(Action::RunProgram {
+        id: p.program.id.clone(),
+        on: false,
+    });
+    h.until("off", |s| !s.programs[0].program.enabled);
+    h.app.act(Action::DeleteProgram { id: p.program.id });
+    h.until("gone", |s| s.programs.is_empty());
+}
+
+#[test]
+fn pairing_once_more_keeps_the_old_login_until_there_is_a_new_one() {
+    let dir = Folder::new();
+    let s = Server::new(&dir);
+    let mut h = Held::paired(dir.join("phone"), &s);
+    let before = h.kept();
+    h.app.act(Action::RePair);
+    h.until("a code", |s| s.stage == Stage::Pairing);
+    h.app.act(Action::Leave);
+    h.until("home again", |s| s.stage == Stage::Home && !s.stale);
+    assert_eq!(h.kept(), before);
+    h.app.act(Action::RePair);
+    h.until("a code", |s| s.stage == Stage::Pairing);
+    let code = h.now.code.clone().unwrap().code;
+    s.admin(async |a| a.approve(&code).await).unwrap();
+    h.until("home", |s| s.stage == Stage::Home && !s.stale);
+    assert_ne!(h.kept(), before);
+    assert_eq!(h.now.servers.len(), 1);
 }

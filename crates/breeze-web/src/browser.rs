@@ -154,12 +154,7 @@ impl Likes {
 
     /// `23,5°`, in the owner's unit and language.
     pub fn degrees(&self, celsius: f64) -> String {
-        let t = if self.fahrenheit {
-            celsius * 9.0 / 5.0 + 32.0
-        } else {
-            celsius
-        };
-        self.language().decimal(t) + "°"
+        self.language().degrees(celsius, self.fahrenheit)
     }
 }
 

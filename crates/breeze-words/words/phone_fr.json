@@ -1,5 +1,8 @@
 {
  "appStranger": "Le serveur n'autorise plus ce téléphone. Appairez-le de nouveau.",
  "appKeyHelper": "Sur le serveur, breeze-core api-key l'affiche.",
- "appApproveHow": "Sur le serveur, lancez {command}. Ou sur un appareil déjà autorisé : Réglages, puis « Autoriser un appareil »."
+ "appApproveHow": "Sur le serveur, lancez {command}. Ou sur un appareil déjà autorisé : Réglages, puis « Autoriser un appareil ».",
+ "appRepairBody": "Le téléphone reçoit un nouveau code. Sa connexion actuelle reste valable jusqu’à l’approbation de la nouvelle.",
+ "appLegalese": "AGPL-3.0-or-later. Un client pour votre propre serveur Breeze Core. Ce téléphone se connecte avec des clés qui ne le quittent jamais.",
+ "appBack": "Retour"
 }
