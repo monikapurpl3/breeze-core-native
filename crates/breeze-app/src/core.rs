@@ -825,10 +825,17 @@ impl Core {
                 name,
                 token,
                 key,
+                account,
+                password,
             } => {
                 self.asked.scan.get_or_insert_default().adding = true;
                 let some = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
-                let body = json!({"ip": ip.trim(), "name": some(name), "token": some(token), "key": some(key)});
+                let mut body = json!({"ip": ip.trim(), "name": some(name), "token": some(token), "key": some(key)});
+                // An older server need not hear of what it does not know.
+                if let Some(account) = some(account) {
+                    body["midea_account"] = json!(account);
+                    body["midea_password"] = json!(password);
+                }
                 let (tell, server) = (self.tell.clone(), self.here());
                 let a = self.answer();
                 self.go(true, move |c, l| async move {

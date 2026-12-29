@@ -102,6 +102,9 @@ input[type="checkbox"] { width: 20px; height: 20px; accent-color: var(--accent);
 .choice button span { max-width: 100%; line-height: 1.45; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .choice [aria-pressed="true"] { background: var(--card); color: var(--tone, var(--accent)); box-shadow: 0 1px 4px rgb(0 0 0 / .14); }
 
+details > summary { min-height: 44px; align-content: center; color: var(--accent); font-weight: 600; cursor: pointer; }
+details[open] { display: grid; gap: 1rem; }
+
 /* ---- the frame ---- */
 
 nav { position: sticky; top: 0; z-index: 5; display: flex; justify-content: center; gap: .3rem; padding: .6rem; background: color-mix(in srgb, var(--bg) 86%, transparent); backdrop-filter: blur(12px); }

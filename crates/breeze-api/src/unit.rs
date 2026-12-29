@@ -75,6 +75,9 @@ pub struct Found {
     pub known: bool,
     /// The unit's own Wi-Fi name.
     pub ssid: String,
+    /// It is in, but without the key it obeys: adding it again brings one.
+    #[serde(default)]
+    pub needs_key: bool,
     /// `V3` ones need a token and a key.
     pub version: String,
 }

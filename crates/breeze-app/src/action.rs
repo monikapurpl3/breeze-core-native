@@ -100,6 +100,11 @@ pub enum Action {
         token: String,
         #[serde(default)]
         key: String,
+        /// Or whose unit it is at Midea, for the server to ask them.
+        #[serde(default)]
+        account: String,
+        #[serde(default)]
+        password: String,
     },
     /// The devices that are let in.
     Devices,

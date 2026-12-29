@@ -111,6 +111,7 @@ pub fn AddUnit(onclose: EventHandler<()>) -> Element {
         use_signal(String::new),
         use_signal(String::new),
     );
+    let (account, password) = (use_signal(String::new), use_signal(String::new));
     let mut wrong = use_signal(|| None::<String>);
     let mut busy = use_signal(|| false);
     let mut found = use_resource(move || async move {
@@ -134,7 +135,11 @@ pub fn AddUnit(onclose: EventHandler<()>) -> Element {
         spawn(async move {
             let some =
                 |s: Signal<String>| Some(s.peek().trim().to_string()).filter(|s| !s.is_empty());
-            let body = json!({"ip": ip.peek().trim(), "name": some(name), "token": some(token), "key": some(key)});
+            let mut body = json!({"ip": ip.peek().trim(), "name": some(name), "token": some(token), "key": some(key)});
+            if let Some(a) = some(account) {
+                body["midea_account"] = json!(a);
+                body["midea_password"] = json!(*password.peek());
+            }
             match c.ask::<Value>("POST", "/api/units", &body).await {
                 Ok(v) => {
                     house.say(l.home_added(v["name"].as_str().unwrap_or_default()));
@@ -156,7 +161,7 @@ pub fn AddUnit(onclose: EventHandler<()>) -> Element {
                             for f in all.iter().cloned() {
                                 li {
                                     div { strong { "{f.ip}" } small { "{f.ssid}" } }
-                                    if f.known { small { {l.home_scan_already_added()} } } else {
+                                    if f.known && !f.needs_key { small { {l.home_scan_already_added()} } } else {
                                         button { class: "quiet", r#type: "button", "aria-label": "{l.action_add()}, {f.ip}", onclick: move |_| ip.set(f.ip.clone()), {l.action_add()} }
                                     }
                                 }
@@ -172,8 +177,14 @@ pub fn AddUnit(onclose: EventHandler<()>) -> Element {
                 h3 { {l.home_add_ip_title()} }
                 Field { label: l.home_unit_ip_field(), value: ip, mono: true }
                 Field { label: l.home_name_optional_field(), value: name }
-                Field { label: l.web_token(), value: token, mono: true }
-                Field { label: l.web_key(), value: key, mono: true }
+                p { class: "hint", {l.app_midea_hint()} }
+                Field { label: l.app_midea_account(), value: account }
+                Field { label: l.app_midea_password(), value: password, kind: "password" }
+                details {
+                    summary { {l.app_have_key()} }
+                    Field { label: l.web_token(), value: token, mono: true }
+                    Field { label: l.web_key(), value: key, mono: true }
+                }
                 if let Some(w) = wrong() { p { class: "said", role: "alert", "{w}" } }
                 div { class: "row end", button { r#type: "submit", disabled: busy() || ip.read().trim().is_empty(), {if busy() { l.home_discovering() } else { l.action_add() }} } }
             }

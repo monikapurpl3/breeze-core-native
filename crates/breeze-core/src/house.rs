@@ -290,11 +290,13 @@ impl App {
             })?;
         let house = self.house.borrow();
         let known = |f: &Found| house.units.iter().any(|u| u.id == f.id);
+        let lost =
+            |f: &Found| f.locked && house.units.iter().any(|u| u.id == f.id && u.key.is_none());
         let candidates: Vec<_> = found
             .iter()
             .map(|f| {
                 json!({
-                    "ip": f.ip, "port": f.port, "known": known(f), "id": f.id.to_string(),
+                    "ip": f.ip, "port": f.port, "known": known(f), "needs_key": lost(f), "id": f.id.to_string(),
                     "ssid": f.ssid, "version": if f.locked { "V3" } else { "V2" },
                 })
             })
