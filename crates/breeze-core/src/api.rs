@@ -293,6 +293,14 @@ impl App {
                 .guard(r, Guard::Old, now)
                 .and_then(|who| self.upgrade(r, &who, sec)),
 
+            // How 4.x let devices in. Whoever asks for that is not refused for
+            // what it knows, but for what it is.
+            ("POST", ["api", "auth", "enroll", "start" | "poll"]) => {
+                self.guard(r, Guard::Key, now)?;
+                Err(too_old(
+                    "This server only takes v3 logins. Update Breeze, then pair this device.",
+                ))
+            }
             ("POST", ["api", "auth", "enroll", "approve"]) => self
                 .guard(r, Guard::Admin, now)
                 .and_then(|_| self.approve(r, sec)),

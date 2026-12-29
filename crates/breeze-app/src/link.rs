@@ -174,14 +174,18 @@ async fn enter(login: &Login) -> Result<(Client, Option<Login>)> {
 
 // ---- pairing -------------------------------------------------------------------------
 
-/// What somebody typed may lack its beginning.
+/// Where to look for the server that somebody typed. With `http://` or with
+/// nothing in front it is asked for encryption first: that is how 4.x's
+/// address was written, and the server there may be a v5 one by now.
 pub(crate) fn addresses(typed: &str) -> Vec<String> {
     let t = typed.trim().trim_end_matches('/');
-    if t.contains("://") {
-        return vec![t.into()];
-    }
+    let bare = match t.split_once("://") {
+        Some(("http", rest)) => rest,
+        Some(_) => return vec![t.into()],
+        None => t,
+    };
     // Encrypted, or, to a 4.x server at home, not.
-    vec![format!("https://{t}"), format!("http://{t}")]
+    vec![format!("https://{bare}"), format!("http://{bare}")]
 }
 
 pub(crate) async fn pairing(url: String, key: String, label: String, visit: u64, tell: Tell) {
@@ -304,6 +308,8 @@ mod tests {
             addresses("10.0.0.2:8420"),
             ["https://10.0.0.2:8420", "http://10.0.0.2:8420"]
         );
+        // As it is written on 4.x's paper, to a server that may be newer.
+        assert_eq!(addresses("http://10.0.0.2"), addresses("10.0.0.2/"));
         assert_eq!(encrypted("http://10.0.0.2:8420"), "https://10.0.0.2:8420");
     }
 }

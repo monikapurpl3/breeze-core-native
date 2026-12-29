@@ -579,19 +579,21 @@ fn what_goes_wrong_while_pairing_is_said() {
             .as_deref()
             .is_some_and(|e| e.starts_with("Could not connect"))
     });
-    // Without its beginning, and then thought better of.
-    h.app.act(Action::Pair {
-        url: format!("127.0.0.1:{}", s.port),
-        key: KEY.into(),
-        label: String::new(),
-    });
-    h.until("a code", |s| {
-        s.code.as_ref().is_some_and(|c| c.code.len() == 9)
-    });
-    h.app.act(Action::Leave);
-    h.until("welcome again", |s| {
-        s.stage == Stage::Welcome && s.code.is_none()
-    });
+    // Without its beginning or with 4.x's, and then thought better of.
+    for before in ["", "http://"] {
+        h.app.act(Action::Pair {
+            url: format!("{before}127.0.0.1:{}", s.port),
+            key: KEY.into(),
+            label: String::new(),
+        });
+        h.until("a code", |s| {
+            s.code.as_ref().is_some_and(|c| c.code.len() == 9 && !c.old)
+        });
+        h.app.act(Action::Leave);
+        h.until("welcome again", |s| {
+            s.stage == Stage::Welcome && s.code.is_none()
+        });
+    }
 }
 
 #[test]
@@ -763,23 +765,25 @@ fn what_is_only_asked_for_when_somebody_looks() {
 
 #[test]
 fn a_4x_server_at_home_by_its_address_alone() {
-    let dir = Folder::new();
-    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
-    let port = l.local_addr().unwrap().port();
-    let (stop, thread) = four(l);
-    let mut h = Held::start(dir.join("phone"));
-    h.app.unlocked(Secrets::Nothing);
-    let t = Instant::now();
-    h.app.act(Action::Pair {
-        url: format!("127.0.0.1:{port}"),
-        key: KEY.into(),
-        label: String::new(),
-    });
-    h.until("a code", |s| s.stage == Stage::Pairing);
-    let code = h.now.code.clone().unwrap();
-    assert_eq!((&code.code[..], code.old), ("ABCD-EFGH", true));
-    let took = t.elapsed();
-    assert!(took < Duration::from_millis(1_500), "{took:?}");
-    drop(stop);
-    thread.join().unwrap();
+    for before in ["", "http://"] {
+        let dir = Folder::new();
+        let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+        let port = l.local_addr().unwrap().port();
+        let (stop, thread) = four(l);
+        let mut h = Held::start(dir.join("phone"));
+        h.app.unlocked(Secrets::Nothing);
+        let t = Instant::now();
+        h.app.act(Action::Pair {
+            url: format!("{before}127.0.0.1:{port}"),
+            key: KEY.into(),
+            label: String::new(),
+        });
+        h.until("a code", |s| s.stage == Stage::Pairing);
+        let code = h.now.code.clone().unwrap();
+        assert_eq!((&code.code[..], code.old), ("ABCD-EFGH", true));
+        let took = t.elapsed();
+        assert!(took < Duration::from_millis(1_500), "{took:?}");
+        drop(stop);
+        thread.join().unwrap();
+    }
 }

@@ -697,16 +697,22 @@ impl Core {
                 }
             }
             Action::ServerAt { id, urls } => {
+                let s = self.servers.all.iter_mut().find(|s| s.id == id);
+                let Some(s) = s else { return };
+                let old = matches!(s.login, Login::Old { .. });
                 let mut good: Vec<String> = Vec::new();
                 for u in urls.iter().filter(|u| !u.trim().is_empty()) {
-                    // To a v5 server only ever encrypted: that comes first.
-                    let u = link::addresses(u).swap_remove(0);
+                    // To a v5 server only ever encrypted: that comes first. A
+                    // 4.x one at home may not be able to.
+                    let u = match u.trim().trim_end_matches('/') {
+                        u if old && u.starts_with("http://") => u.to_string(),
+                        u => link::addresses(u).swap_remove(0),
+                    };
                     if !good.contains(&u) {
                         good.push(u);
                     }
                 }
-                let s = self.servers.all.iter_mut().find(|s| s.id == id);
-                if let Some(s) = s.filter(|_| !good.is_empty()) {
+                if !good.is_empty() {
                     match &mut s.login {
                         Login::V3 { profile, .. } => profile.urls = good,
                         Login::Old { urls, .. } => *urls = good,

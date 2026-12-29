@@ -1193,6 +1193,24 @@ fn the_server_says_how_it_is_and_no_secrets() {
     });
 }
 
+/// An app from before v5 that wants in is told why it cannot, also through a
+/// proxy, and not that its key is wrong.
+#[test]
+fn an_old_app_that_pairs_is_told_to_update() {
+    local(async {
+        let h = home(Legacy::Allow).await;
+        let mut c = Client::new(h.port).await;
+        for path in ["/api/auth/enroll/start", "/api/auth/enroll/poll"] {
+            let (status, v) = c.key("POST", path, json!({"label": "Phone"})).await;
+            assert_eq!(
+                (status, &v["detail"]["error"]),
+                (426, &json!("auth_upgrade_required")),
+                "{path}"
+            );
+        }
+    });
+}
+
 /// The same question, straight to the server, from wherever we say.
 #[test]
 fn only_a_proxy_of_ours_is_believed() {
