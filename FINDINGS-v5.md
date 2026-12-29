@@ -127,27 +127,33 @@ screen until the third.
 
 ### The app
 
-2.6.1 is the whole current app, in Flutter. "Empty" is a Dioxus app that shows
-one number: the least a Dioxus app can be. Both release builds, on an Android
-16 emulator (x86_64), eleven cold starts each, taken in turn.
+2.6.1 is the whole current app, in Flutter. The other two show one number and
+are the least a Dioxus app can be: drawn by Android's WebView, as Dioxus does
+it, and by Blitz, Dioxus's own renderer. Release builds, on an Android 16
+emulator (x86_64), started cold and taken in turn.
 
-| | 2.6.1 (Flutter) | empty, Dioxus |
-|---|---|---|
-| start, until its first picture | 772 ms | 805 ms |
-| memory | 78 MB | 150 MB: 83, and 67 in the process Android draws web pages in |
-| APK | 61.5 MB for three kinds of processor, 18-21 MB of that for each | 4.4 MB for one kind |
+| | 2.6.1, Flutter | empty, WebView | empty, Blitz |
+|---|---|---|---|
+| start, until the first picture | 772 ms | 805 ms | not known: Android counts its empty window |
+| memory | 78 MB | 150 MB: 83, and 67 in the process that draws web pages | 70 MB |
+| APK | 61.5 MB for three kinds of processor, 18-21 MB of that for each | 4.4 MB for one | 11.3 MB for one |
+| a screen reader finds | everything | the number | **nothing** |
 
-- Dioxus on Android draws in the system's WebView. That is where the memory
-  goes and most of the start, and an app can do little about either.
-- So 3.0 will start about as fast as 2.6.1, not faster, and use about twice
-  the memory. What it can do much better is what comes after: 2.6.1's first
+- The WebView is where the memory goes and most of the start, and an app can
+  do little about either. So 3.0 will start about as fast as 2.6.1, not
+  faster, and use about twice the memory.
+- What it can do much better is what comes after the start: 2.6.1's first
   picture is an empty one that then waits for the server, 3.0's can have the
   household in it.
-- Dioxus has a renderer of its own, Blitz, that needs no WebView. It calls
-  itself a beta with many bugs and missing features, wants an alpha of the
-  next Dioxus, and has support for screen readers. Being tried.
-- The same empty app as a debug build took twice as long, and is what the
-  tool makes unless told otherwise.
+- Blitz needs half of the WebView's memory, calls itself a beta with many bugs
+  and missing features, and in its stable version tells a screen reader
+  nothing on Android. Filmed, it was not visibly quicker than the WebView. Not
+  for now. It draws the same Dioxus code, so it can be looked at again when it
+  is done.
+- The first empty app I measured was a debug build, which is what Dioxus's
+  tool makes unless told otherwise. It took twice as long as the release.
+- 2.6.1's saved logins can be read by another app with the same id: the
+  library that encrypts them is plain Java without Flutter in it.
 
 ## v3 logins
 
