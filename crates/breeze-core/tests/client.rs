@@ -8,11 +8,11 @@ use std::time::Duration;
 
 use breeze_api::{Control, Curve, Kind, Mode, Program, Wish};
 use breeze_client::{Admin, Client, Error, Event, Old, Profile, pair, upgrade};
+use breeze_core::api::App;
+use breeze_core::door::Legacy;
+use breeze_core::start::{Settings, prepare};
+use breeze_core::testing::Folder;
 use breeze_login::keys::Identity;
-use breeze_server::api::App;
-use breeze_server::door::Legacy;
-use breeze_server::start::{Settings, prepare};
-use breeze_server::testing::Folder;
 use serde_json::json;
 
 const KEY: &str = "the-household-key";
@@ -37,9 +37,7 @@ async fn start(dir: &Path, port: u16) -> (u16, Rc<App>) {
     let (listener, tls, app) = prepare(&s).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let running = app.clone();
-    tokio::task::spawn_local(
-        async move { breeze_server::serve::run(listener, tls, running).await },
-    );
+    tokio::task::spawn_local(async move { breeze_core::serve::run(listener, tls, running).await });
     (port, app)
 }
 
@@ -90,7 +88,7 @@ async fn paired(h: &Home, me: &Identity) -> Profile {
     h.app.door.borrow_mut().approve(&code, 1 << 33).unwrap();
     // Approved long after it began: no longer.
     assert!(!p.approved().await.unwrap_or(false));
-    let now = breeze_server::clock::unix() as u64;
+    let now = breeze_core::clock::unix() as u64;
     h.app
         .door
         .borrow_mut()

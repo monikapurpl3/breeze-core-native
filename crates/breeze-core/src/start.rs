@@ -39,6 +39,18 @@ pub struct Settings {
     pub log_every: u64,
 }
 
+/// Where things are when nobody says otherwise: v5's folder, and 4.x's.
+pub fn folders() -> (PathBuf, PathBuf) {
+    if cfg!(windows) {
+        let all = std::env::var_os("ProgramData").unwrap_or_else(|| "C:\\ProgramData".into());
+        let was = PathBuf::from(all).join("breeze-core");
+        // Inside the folder whose permissions the installer has seen to.
+        (was.join("v5"), was)
+    } else {
+        ("/var/lib/breeze-core".into(), "/etc/breeze-core".into())
+    }
+}
+
 fn now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)

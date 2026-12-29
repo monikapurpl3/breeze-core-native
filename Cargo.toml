@@ -1,5 +1,16 @@
 [workspace]
-members = ["crates/breeze-proto", "crates/breeze-device", "crates/breeze-store", "crates/breeze-auth", "crates/breeze-http", "crates/breeze-core", "crates/breeze-cloud", "crates/breeze-unit", "crates/breeze-login", "crates/breeze-midea", "crates/breeze-api", "crates/breeze-app", "crates/breeze-words", "crates/breeze-web", "crates/breeze-client", "crates/breeze-server"]
+members = [
+    "crates/breeze-api",
+    "crates/breeze-app",
+    "crates/breeze-client",
+    "crates/breeze-core",
+    "crates/breeze-login",
+    "crates/breeze-midea",
+    "crates/breeze-proto",
+    "crates/breeze-unit",
+    "crates/breeze-web",
+    "crates/breeze-words",
+]
 resolver = "2"
 
 [workspace.package]
@@ -7,10 +18,10 @@ edition = "2021"
 license = "AGPL-3.0-or-later"
 repository = "https://github.com/monikapurpl3/breeze-core-native"
 
-# Size is a headline goal of this rewrite -- the Python packages it replaces are
-# 25 MB. These settings are what get a full daemon into ~2 MB.
+# Built for speed. What has to be small says so where it is built: the web UI,
+# the app, and one day the routers.
 [profile.release]
-opt-level = "z"
+opt-level = 3
 lto = true
 codegen-units = 1
 panic = "abort"

@@ -8,7 +8,7 @@ impl Default for Folder {
     fn default() -> Folder {
         let mut b = [0u8; 8];
         getrandom::fill(&mut b).unwrap();
-        let p = std::env::temp_dir().join(format!("breeze5-test-{}", breeze_login::hex(&b)));
+        let p = std::env::temp_dir().join(format!("breeze-core-test-{}", breeze_login::hex(&b)));
         std::fs::create_dir(&p).unwrap();
         Folder(p)
     }

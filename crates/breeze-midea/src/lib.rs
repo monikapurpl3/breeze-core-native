@@ -292,7 +292,14 @@ fn open(text: &[u8], code: &str, good: &str) -> Result<Value> {
 }
 
 async fn post(url: &str, headers: &[(&'static str, String)], body: String) -> Result<Vec<u8>> {
-    let r = breeze_client::post(url, headers, body.into_bytes()).await;
+    let r = breeze_client::web(
+        breeze_client::Trust::Old,
+        "POST",
+        url,
+        headers,
+        body.into_bytes(),
+    )
+    .await;
     // Also a 500 has a body, and that is where the reason is.
     r.map(|(_, b)| b)
         .map_err(|e| Error::Unreachable(e.to_string()))

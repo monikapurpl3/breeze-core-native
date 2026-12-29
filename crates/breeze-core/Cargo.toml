@@ -1,47 +1,46 @@
 [package]
 name = "breeze-core"
-version = "4.4.0"
-description = "LAN-first REST API and control panel for Midea air conditioners"
-edition.workspace = true
+version = "5.0.0"
+description = "Control Midea air conditioners at home, without anybody's cloud"
+edition = "2024"
 license.workspace = true
 repository.workspace = true
 
 [dependencies]
-breeze-http = { path = "../breeze-http", default-features = false }
-# `pair` writes config.json before any server exists, so the binary needs the
-# store and the discovery it would otherwise reach through the API. No size
-# cost: breeze-http already links both.
-breeze-auth = { path = "../breeze-auth" }
-breeze-device = { path = "../breeze-device" }
-breeze-proto = { path = "../breeze-proto" }
-breeze-store = { path = "../breeze-store" }
-serde = { version = "1", features = ["derive"] }
-serde_json = "1"
-# The CLI subcommands are API clients. No TLS of its own: when the `cloud`
-# feature is on, the shared ureq has it and an https base URL works; without it
-# the CLI is http-only, which is what a LAN deployment is anyway.
-ureq = { version = "2", default-features = false, features = ["json"] }
-# `breeze-core fetch`: the clouds themselves. Only in a build that has TLS to
-# reach Midea with.
-breeze-cloud = { path = "../breeze-cloud", optional = true }
-# A prompt that does not echo: fetch's Midea password, and since 4.4.0 the
-# backup passphrase, which every build needs.
+breeze-api = { path = "../breeze-api" }
+breeze-client = { path = "../breeze-client", features = ["check"] }
+breeze-login = { path = "../breeze-login" }
+breeze-midea = { path = "../breeze-midea" }
+breeze-unit = { path = "../breeze-unit" }
+breeze-words = { path = "../breeze-words" }
+argon2 = "0.5"
+aws-lc-rs = { version = "1", default-features = false }
+base64 = "0.23"
+bytes = "1"
+chrono = { version = "0.4", default-features = false, features = ["clock"] }
+ed25519-dalek = { version = "3", default-features = false }
+form_urlencoded = "1"
+getrandom = "0.4"
+hostname = "0.4"
+http = "1"
+http-body = "1"
+http-body-util = "0.1"
+hyper = { version = "1", features = ["server", "http1", "http2"] }
+hyper-util = { version = "0.1", features = ["server", "http1", "http2", "tokio"] }
+rcgen = { version = "0.14", default-features = false, features = ["aws_lc_rs", "pem"] }
 rpassword = "7"
-# `breeze-core backup` and `restore`: the passphrase through Argon2id, the store
-# files through AES-256-GCM. Pure Rust, and `aes` is already linked for the
-# protocol; what this adds is GHASH and Argon2's BLAKE2b.
-argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
-aes-gcm = { version = "0.10", default-features = false, features = ["aes", "alloc"] }
-getrandom = "0.2"
-zeroize = "1"
+rustls = { version = "0.23", default-features = false, features = ["aws_lc_rs", "std"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+sha3 = "0.12"
+subtle = "2"
+tokio = { version = "1", features = ["net", "rt", "time", "sync", "macros", "signal"] }
+zeroize = { version = "1", features = ["serde"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
-# SIGPIPE back to the default for the CLI commands (main.rs). Already linked:
-# std and half the dependency tree use it.
-[target.'cfg(unix)'.dependencies]
-libc = "0.2"
-
-[features]
-default = ["cloud"]
-# Passed through to breeze-http. `--no-default-features` drops the TLS stack,
-# which is 1.2 MB -- the difference between fitting on a router and not.
-cloud = ["breeze-http/cloud", "dep:breeze-cloud"]
+[dev-dependencies]
+hyper = { version = "1", features = ["client", "http1", "http2"] }
+tokio = { version = "1", features = ["full"] }
+# The unit's side of the protocol, for a pretend one.
+breeze-proto = { path = "../breeze-proto" }

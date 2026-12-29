@@ -197,6 +197,49 @@ mod tests {
         }
     }
 
+    /// 4.4.0's own code, as it was. It rounds halves to even, like Python's
+    /// `round` that its curves were first drawn with.
+    fn as_4_4_0(points: &[(String, f64)], mins: i64) -> Option<f64> {
+        fn round_half(t: f64) -> f64 {
+            let doubled = t * 2.0;
+            let rounded = if (doubled - doubled.trunc()).abs() == 0.5 {
+                let lower = doubled.floor();
+                if (lower as i64) % 2 == 0 {
+                    lower
+                } else {
+                    lower + 1.0
+                }
+            } else {
+                doubled.round()
+            };
+            (rounded / 2.0).clamp(16.0, 30.0)
+        }
+        let minutes = |t: &str| {
+            let (h, m) = t.split_once(':').unwrap();
+            h.parse::<i64>().unwrap() * 60 + m.parse::<i64>().unwrap()
+        };
+        let mut pts: Vec<_> = points.iter().map(|(t, d)| (minutes(t), *d)).collect();
+        pts.sort_by_key(|(m, _)| *m);
+        if pts.len() == 1 {
+            return Some(round_half(pts[0].1));
+        }
+        let n = pts.len();
+        for i in 0..n {
+            let (am, at) = pts[i];
+            let (bm, bt) = pts[(i + 1) % n];
+            let span = match (bm - am).rem_euclid(1440) {
+                0 => 1440,
+                s => s,
+            };
+            let off = (mins - am).rem_euclid(1440);
+            if off < span {
+                let frac = off as f64 / span as f64;
+                return Some(round_half(at + (bt - at) * frac));
+            }
+        }
+        Some(round_half(pts[0].1))
+    }
+
     /// 4.4.0's own answer for every minute of many curves.
     #[test]
     fn curves_are_as_they_were() {
@@ -222,19 +265,8 @@ mod tests {
                 continue; // Two points at one time: no right answer.
             }
             let ours = curve(&points.iter().map(|(t, d)| (&t[..], *d)).collect::<Vec<_>>());
-            let theirs: Vec<_> = points
-                .iter()
-                .map(|(time, temperature)| breeze_store::CurvePoint {
-                    time: time.clone(),
-                    temperature: *temperature,
-                })
-                .collect();
             for m in 0..1440 {
-                let now = chrono::DateTime::from_timestamp(m * 60, 0)
-                    .unwrap()
-                    .naive_utc();
-                let was = breeze_store::curve_setpoint(&theirs, now);
-                assert_eq!(ours.at(m), was, "{points:?} at {m}");
+                assert_eq!(ours.at(m), as_4_4_0(&points, m), "{points:?} at {m}");
             }
         }
     }

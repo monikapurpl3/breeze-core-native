@@ -10,13 +10,13 @@ use std::time::Duration;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use breeze_core::api::App;
+use breeze_core::door::Legacy;
+use breeze_core::start::{Settings, prepare};
+use breeze_core::testing::Folder;
 use breeze_login::keys::{Identity, Public};
 use breeze_login::pair;
 use breeze_login::session::{Login, Speaker};
-use breeze_server::api::App;
-use breeze_server::door::Legacy;
-use breeze_server::start::{Settings, prepare};
-use breeze_server::testing::Folder;
 use http_body_util::{BodyExt as _, Full};
 use hyper::body::Incoming;
 use hyper::client::conn::http2::SendRequest;
@@ -318,9 +318,7 @@ async fn start(dir: &Path, legacy: Legacy) -> (u16, Rc<App>) {
     let (listener, tls, app) = prepare(&settings(dir, legacy)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
     let running = app.clone();
-    tokio::task::spawn_local(
-        async move { breeze_server::serve::run(listener, tls, running).await },
-    );
+    tokio::task::spawn_local(async move { breeze_core::serve::run(listener, tls, running).await });
     (port, app)
 }
 
@@ -920,7 +918,7 @@ fn programs_are_kept_and_applied() {
 
 /// `HH:MM` and the weekday, some minutes from now, on the server's clock.
 fn soon(minutes: i64) -> (String, u8) {
-    use breeze_server::clock::{Minute, Now, spelled};
+    use breeze_core::clock::{Minute, Now, spelled};
     let m = Now::read().wall.div_euclid(60) + minutes;
     (spelled(m * 60, "%H:%M"), Minute(m).weekday())
 }
@@ -952,18 +950,18 @@ fn what_falls_due_is_done_on_time() {
         .await;
 
         // A timer goes off at its second, once, and is gone.
-        let short = breeze_server::timers::Timer {
+        let short = breeze_core::timers::Timer {
             id: "short".into(),
             kind: breeze_api::TimerKind::Sleep,
             unit_ids: vec![BEDROOM.into()],
             label: String::new(),
             created: 0,
-            at: breeze_server::clock::unix() + 2,
+            at: breeze_core::clock::unix() + 2,
             settings: serde_json::from_value(json!({"power_state": false})).unwrap(),
         };
         let at = short.at;
         h.app.timers.borrow_mut().change(|t| t.push(short)).unwrap();
-        h.app.tell(breeze_server::api::Topic::Timers);
+        h.app.tell(breeze_core::api::Topic::Timers);
         assert_eq!(
             c.ask("GET", "/api/timers", Value::Null)
                 .await
@@ -974,7 +972,7 @@ fn what_falls_due_is_done_on_time() {
             2
         );
         until(|| told(1) == 0).await;
-        assert!((0..=1).contains(&(breeze_server::clock::unix() - at)));
+        assert!((0..=1).contains(&(breeze_core::clock::unix() - at)));
         let (_, v) = c.ask("GET", "/api/timers", Value::Null).await;
         assert_eq!(
             (v.as_array().unwrap().len(), &v[0]["minutes"]),
@@ -986,7 +984,7 @@ fn what_falls_due_is_done_on_time() {
 /// The clock is set forward to just before a minute turns; the rest is real.
 #[test]
 fn a_schedule_goes_off_at_the_turn_of_its_minute() {
-    use breeze_server::clock::{AHEAD_MS, millis, unix};
+    use breeze_core::clock::{AHEAD_MS, millis, unix};
     local(async {
         let ahead = 57_000 - millis().rem_euclid(60_000);
         AHEAD_MS.store(

@@ -1,146 +1,172 @@
-//! The binary: a server, and the tools that talk to it.
-//!
-//! `serve` assembles everything from the store files named by the environment,
-//! using the same variables Breeze Core reads, so an existing systemd unit or
-//! container runs this unchanged. The other subcommands are API clients — they
-//! go through the same HTTP surface and the same authentication a phone does,
-//! which is what makes them work identically on the server and off it.
+use std::env::var;
+use std::path::PathBuf;
+use std::process::ExitCode;
 
-use std::sync::Arc;
+use breeze_core::cli::{Args, admin, backup, control, diag, own, proxy, setup};
+use breeze_core::door::Legacy;
+use breeze_core::log;
+use breeze_core::start::{Settings, folders, run};
 
-mod cli;
+const HELP: &str = "\
+breeze-core: control Midea air conditioners at home, without anybody's cloud
 
-fn main() {
-    let args: Vec<String> = std::env::args().skip(1).collect();
-    let command = match cli::parse(&args) {
-        Ok(c) => c,
-        Err(e) => {
-            eprintln!("breeze-core: {e}");
-            std::process::exit(2);
-        }
+To begin, on the machine it runs on (with sudo where files are not yours):
+  serve                     run the server; the service does this
+  pair                      find the units and give them names
+  fetch [NAME...]           the key of a unit that has none, from the Midea account
+                            it is paired with
+  api-key                   what a new phone or browser asks for first
+  approve CODE              let in the device that shows this code
+
+Every day:
+  units                     what they all do
+  control NAME WORDS...     control kitchen cool 24; `control` alone explains it
+  diag [--nerd [FILE]]      is all well? --nerd also writes everything to a file
+
+To look after it:
+  devices                   who may come in
+  revoke ID                 put one out; the beginning of its id is enough
+  backup [FILE]             everything, encrypted with a passphrase
+  restore FILE              and back again, also from a 4.x backup
+  proxy                     a name and a certificate, by nginx, Apache or Caddy
+  login ADDRESS             use these commands from another machine
+
+Settings, from the environment:
+  BREEZE_HOST          the address to listen on (127.0.0.1)
+  BREEZE_PORT          the port (8420)
+  BREEZE_HOME          where v5 keeps its files (/var/lib/breeze-core, on Windows
+                       %ProgramData%\\breeze-core\\v5)
+  BREEZE_FROM          4.x's folder, read once on the first start (/etc/breeze-core, on
+                       Windows %ProgramData%\\breeze-core)
+  BREEZE_NAMES         more names for the certificate, separated by commas
+  BREEZE_CERT, BREEZE_CERT_KEY
+                       your own certificate and its key, PEM, instead of the server's
+  BREEZE_LEGACY        what v1 and v2 logins may do: upgrade (themselves to v3, for 30
+                       days; the default), allow (everything: not recommended), refuse
+  BREEZE_STATE_LOG     write every unit's state to this CSV file (on: states.csv in
+                       BREEZE_HOME)
+  BREEZE_STATE_LOG_INTERVAL
+                       how often: 90s, 5m (the default), 1h
+";
+
+fn settings(a: &Args) -> Result<Settings, String> {
+    let get = |k: &str, or: &str| {
+        var(k)
+            .ok()
+            .filter(|v| !v.is_empty())
+            .unwrap_or_else(|| or.to_string())
     };
-
-    // A command whose output goes into a pipe that closes early -- `breeze-core
-    // --version | head -1`, `units | head` -- should stop there quietly, as any
-    // Unix tool does. Rust ignores SIGPIPE, so the next write failed with EPIPE,
-    // println! panicked, and panic=abort dumped core: seen in the 4.4.0 FreeBSD
-    // verify. The server keeps ignoring it: a client that hangs up mid-reply
-    // must cost that reply, never the process. Sockets are unaffected either
-    // way, since std sends with MSG_NOSIGNAL.
-    #[cfg(unix)]
-    if !matches!(command, cli::Command::Serve { .. }) {
-        // SAFETY: one thread exists yet, and SIG_DFL needs no handler.
-        unsafe {
-            libc::signal(libc::SIGPIPE, libc::SIG_DFL);
-        }
-    }
-
-    let result = match command {
-        cli::Command::Serve {
-            host,
-            port,
-            behind_proxy,
-        } => {
-            serve(host, port, behind_proxy);
-            Ok(())
-        }
-        cli::Command::Control(args) => cli::control::run(&args),
-        // The only subcommand that is not an API client: there is no key to
-        // authenticate with until this has run once.
-        cli::Command::Pair { ip, out, prompt } => {
-            cli::pair::run(cli::pair::Options { ip, out, prompt })
-        }
-        // Exit 1 when some unit is still without its token, so a script can tell.
-        cli::Command::Proxy(options) => match cli::proxy::run(options) {
-            Ok(code) => std::process::exit(code),
-            Err(e) => Err(e),
-        },
-        cli::Command::Fetch(options) => match cli::fetch::run(options) {
-            Ok(code) => std::process::exit(code),
-            Err(e) => Err(e),
-        },
-        cli::Command::Backup(options) => cli::backup::backup(options),
-        cli::Command::Restore(options) => cli::backup::restore(options),
-        cli::Command::Diag { client, nerd } => {
-            match cli::diag::run(&client, nerd.as_ref().map(|p| p.as_deref())) {
-                // The exit code is the point of a diagnostic in a script.
-                Ok(code) => std::process::exit(code),
-                Err(e) => Err(e),
-            }
-        }
-        cli::Command::Login { base_url } => cli::profile::enrol(base_url).map(|_| ()),
-        cli::Command::Approve { code, client } => cli::approve(code, &client),
-        cli::Command::Devices { client } => cli::admin::devices(&client),
-        cli::Command::Revoke { token_id, client } => cli::admin::revoke(&token_id, &client),
-        cli::Command::Units { client } => cli::units(&client),
-        cli::Command::Version => {
-            println!("breeze-core {}", env!("CARGO_PKG_VERSION"));
-            println!("commit {}", breeze_http::build_commit());
-            Ok(())
-        }
-        cli::Command::Help => {
-            println!("{}", cli::usage());
-            Ok(())
-        }
+    let host = a.value("host").map(String::from);
+    let host = host.unwrap_or_else(|| get("BREEZE_HOST", "127.0.0.1"));
+    let port = a.value("port").map(String::from);
+    let port = port.unwrap_or_else(|| get("BREEZE_PORT", "8420"));
+    let host = host
+        .parse()
+        .map_err(|_| format!("BREEZE_HOST: {host:?} is not an address"))?;
+    let port = port
+        .parse()
+        .map_err(|_| format!("BREEZE_PORT: {port:?} is not a port"))?;
+    let legacy = get("BREEZE_LEGACY", "upgrade");
+    let cert = match (var("BREEZE_CERT"), var("BREEZE_CERT_KEY")) {
+        (Ok(c), Ok(k)) => Some((PathBuf::from(c), PathBuf::from(k))),
+        (Err(_), Err(_)) => None,
+        _ => return Err("BREEZE_CERT and BREEZE_CERT_KEY go together".into()),
     };
-
-    if let Err(e) = result {
-        eprintln!("breeze-core: {e}");
-        std::process::exit(1);
-    }
+    let (home, from) = folders();
+    let home = var("BREEZE_HOME").map_or(home, PathBuf::from);
+    let every = get("BREEZE_STATE_LOG_INTERVAL", "5m");
+    let every = log::seconds(&every)
+        .filter(|s| *s >= log::LEAST)
+        .ok_or(format!(
+            "BREEZE_STATE_LOG_INTERVAL: {every:?} is not a time of at least {} s",
+            log::LEAST
+        ))?;
+    Ok(Settings {
+        at: std::net::SocketAddr::new(host, port),
+        state_log: log::path(&get("BREEZE_STATE_LOG", ""), &home),
+        log_every: every,
+        home,
+        from: var("BREEZE_FROM").map_or(from, PathBuf::from),
+        // A word it does not know must not quietly become the default.
+        legacy: Legacy::parse(&legacy).ok_or(format!(
+            "BREEZE_LEGACY: {legacy:?} is not upgrade, allow or refuse"
+        ))?,
+        names: get("BREEZE_NAMES", ""),
+        cert,
+    })
 }
 
-/// Run the server until it stops.
-///
-/// Flags win over the environment, because a flag is the more specific
-/// instruction — and because the reference's systemd unit passes them, which
-/// this binary used to ignore entirely.
-fn serve(host: Option<String>, port: Option<u16>, behind_proxy: bool) {
-    let mut settings = breeze_http::Settings::from_env();
-    // One-way: the flag can turn proxy-header trust on, never off. AC_BEHIND_PROXY
-    // is set by the packaged unit and the flag by BREEZE_OPTS, and a flag that
-    // could silently *disable* it would turn the LAN-only admin check into a
-    // check that every proxied request passes.
-    if behind_proxy {
-        settings.behind_proxy = true;
-    }
-    if host.is_some() || port.is_some() {
-        let (current_host, current_port) = settings
-            .bind
-            .rsplit_once(':')
-            .map(|(h, p)| (h.to_string(), p.to_string()))
-            .unwrap_or_else(|| ("127.0.0.1".to_string(), "8420".to_string()));
-        settings.bind = format!(
-            "{}:{}",
-            host.unwrap_or(current_host),
-            port.map(|p| p.to_string()).unwrap_or(current_port)
-        );
-    }
-
-    let state = match breeze_http::AppState::load(settings, env!("CARGO_PKG_VERSION")) {
-        Ok(s) => Arc::new(s),
-        Err(e) => {
-            // Startup failures are almost always a path or a permission, so say
-            // which file rather than just failing.
-            eprintln!("breeze-core: {e}");
-            std::process::exit(1);
+async fn command(s: Settings, a: &Args) -> Result<ExitCode, String> {
+    match &a.words[0][..] {
+        "serve" => run(s).await.map_err(|e| e.to_string())?,
+        "pair" | "setup" => setup::pair(&s, a).await?,
+        "fetch" => setup::fetch(&s, a).await?,
+        "units" => control::units(&s).await?,
+        "control" => control::control(&s, a).await?,
+        "approve" => admin::approve(&s, a).await?,
+        "devices" => admin::devices(&s).await?,
+        "revoke" => admin::revoke(&s, a).await?,
+        "api-key" => admin::api_key(&s)?,
+        "login" => own::login(a).await?,
+        "backup" => backup::backup(&s, a)?,
+        "restore" => backup::restore(&s, a)?,
+        "proxy" => {
+            let given = |f: &str| a.value(f).map(String::from);
+            let code = proxy::run(proxy::Options {
+                dry_run: a.has("dry-run"),
+                undo: a.has("undo"),
+                server: given("server"),
+                domain: given("domain"),
+            })?;
+            return Ok(ExitCode::from(code as u8));
         }
-    };
-    // Each on its own thread, so a disk error while a timer deletes itself cannot
-    // take the HTTP server down with it -- nor stop schedules and curves running.
-    let _runner = breeze_http::timer_routes::spawn_runner(Arc::clone(&state));
-    let _scheduler = breeze_http::program_routes::spawn_scheduler(Arc::clone(&state));
-    // Idles until a client subscribes, so a server nobody is watching makes no
-    // LAN traffic at all.
-    let _poller = breeze_http::stream::spawn_poller(Arc::clone(&state));
-    // Keeps unit connections open for a while after the server was last used
-    // (BREEZE_KEEP_WARM), so opening the app again does not pay a reconnect.
-    let _warm = breeze_http::warm::spawn_keep_warm(Arc::clone(&state));
-    // Only when BREEZE_STATE_LOG names a file; off otherwise.
-    let _state_log = breeze_http::state_log::spawn(Arc::clone(&state));
-
-    if let Err(e) = breeze_http::serve(state) {
-        eprintln!("breeze-core: {e}");
-        std::process::exit(1);
+        "diag" => {
+            if !diag::diag(&s, a).await? {
+                return Ok(ExitCode::FAILURE);
+            }
+        }
+        other => return Err(format!("there is no {other:?}; see breeze-core help")),
     }
+    Ok(ExitCode::SUCCESS)
+}
+
+fn go() -> Result<ExitCode, String> {
+    let args = Args::read(std::env::args().skip(1))?;
+    match args.words.first().map(|a| &a[..]) {
+        None | Some("help") if args.has("help") || !args.words.is_empty() => {
+            print!("{HELP}");
+            return Ok(ExitCode::SUCCESS);
+        }
+        None => {
+            print!("{HELP}");
+            return Ok(ExitCode::from(2));
+        }
+        Some("version") => {
+            println!("breeze-core {}", breeze_core::api::VERSION);
+            return Ok(ExitCode::SUCCESS);
+        }
+        _ => {}
+    }
+    let s = settings(&args)?;
+    let runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .map_err(|e| e.to_string())?;
+    tokio::task::LocalSet::new().block_on(&runtime, command(s, &args))
+}
+
+fn main() -> ExitCode {
+    if std::env::args().nth(1).as_deref() == Some("--version") {
+        println!("breeze-core {}", breeze_core::api::VERSION);
+        return ExitCode::SUCCESS;
+    }
+    // Post-quantum keys are large, and Windows gives the first thread one
+    // megabyte. Eight are what Linux gives it.
+    let all = std::thread::Builder::new().stack_size(8 << 20).spawn(go);
+    let done = all.expect("a thread").join();
+    done.unwrap_or_else(|_| Err("this is a mistake in Breeze Core".into()))
+        .unwrap_or_else(|e| {
+            eprintln!("breeze-core: {e}");
+            ExitCode::FAILURE
+        })
 }

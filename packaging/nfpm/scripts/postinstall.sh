@@ -9,19 +9,16 @@
 # binary goes in /usr/bin, which is already bin_t.
 set -e
 
-# Ownership of the state directory, enforced here rather than trusted to the
-# archive.
-#
-# nfpm's declared owner/group survives into the .deb, .rpm and .apk, but its
-# archlinux packager drops it: /etc/breeze-core arrives root:root, and the
-# service — which runs as breeze — then cannot write devices.json. Pairing fails
-# with a 500 and nothing on the machine explains why. Doing it here covers every
-# packager, including any that starts behaving the same way later.
+# Ownership of both directories, enforced here rather than trusted to the
+# archive: nfpm's declared owner and group survive into the .deb, .rpm and .apk,
+# but its archlinux packager drops them, and a service that runs as breeze then
+# cannot write what it has to remember.
 # getent where there is one; OpenWrt has none, and its accounts are plain lines
 # in /etc/passwd.
 if getent passwd breeze >/dev/null 2>&1 || grep -qs '^breeze:' /etc/passwd; then
-    chown breeze:breeze /etc/breeze-core 2>/dev/null || true
+    chown breeze:breeze /etc/breeze-core /var/lib/breeze-core 2>/dev/null || true
     chmod 750 /etc/breeze-core 2>/dev/null || true
+    chmod 700 /var/lib/breeze-core 2>/dev/null || true
     if [ -f /etc/breeze-core/breeze-core.env ]; then
         # Readable by the service, writable only by root: an admin edits it and
         # the daemon only ever reads it.
@@ -53,6 +50,22 @@ elif [ "${1:-0}" -ge 2 ] 2>/dev/null; then
 fi
 
 if [ "$_upgrade" -eq 1 ]; then
+    # From 4.x, and not started since: its files are there and v5's are not.
+    if [ -f /etc/breeze-core/config.json ] && [ ! -f /var/lib/breeze-core/server.json ]; then
+        cat <<NOTICE
+
+  Breeze Core 5 takes over your units, devices and programs from 4.x by itself,
+  at its first start. 4.x's files in /etc/breeze-core stay as they are.
+
+  - Phones need Breeze 3: https://aspic.salataputarica.hr.eu.org/breeze/
+    It moves itself over, without pairing again. So do browsers.
+  - Behind nginx or Apache, they need OpenSSL 3.5 or newer (Caddy: 2.10) for
+    the app to connect: it accepts nothing less than post-quantum encryption.
+  - The old apps keep working for as long as you want if you set
+    BREEZE_LEGACY=allow in /etc/breeze-core/breeze-core.env.
+
+NOTICE
+    fi
     if command -v systemctl >/dev/null 2>&1 && [ -d /run/systemd/system ]; then
         systemctl try-restart breeze-core >/dev/null 2>&1 || true   # only if running
     elif command -v rc-service >/dev/null 2>&1; then
@@ -64,18 +77,18 @@ fi
 
 cat <<BANNER
 
-  Breeze Core installed.
+  Breeze Core is installed.
 
-  1. Pair your AC units (writes /etc/breeze-core/config.json):
-         sudo breeze-core pair
-  2. For direct LAN use, set this machine's LAN IP in
-         /etc/breeze-core/breeze-core.env   (BREEZE_HOST=...)
-     or keep 127.0.0.1 if a reverse proxy fronts it.
-  3. Start it:
+  1. For the home network, set BREEZE_HOST=0.0.0.0 in
+         /etc/breeze-core/breeze-core.env
+     or leave it as it is, for a reverse proxy: sudo breeze-core proxy
+  2. Start it:
          $START
+  3. Find your air conditioners:
+         sudo breeze-core pair
 
-  Then open http://<BREEZE_HOST>:8420 and pair a browser or the app.
-  Docs: https://github.com/monikapurpl3/breeze-core
+  Then open https://<this machine>:8420, or get the app:
+  https://aspic.salataputarica.hr.eu.org/breeze/
 
 BANNER
 exit 0

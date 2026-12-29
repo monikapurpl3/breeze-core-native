@@ -35,8 +35,9 @@ pub use card::Card;
 pub use live::{Event, Live};
 pub use old::Old;
 pub use pairing::{OldPairing, Pairing, pair, pair_old, upgrade, upgrade_by};
+pub use wire::Trust;
+use wire::Wire;
 pub use wire::sleep;
-use wire::{Trust, Wire};
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Error {
@@ -433,18 +434,20 @@ impl Client {
     }
 }
 
-/// Tell somebody who is not Breeze Core something, over whatever TLS they
-/// have, and hear what they say.
+/// Ask a web address that need not be Breeze Core's. [`Trust::Public`] is as
+/// strict as the app is, [`Trust::Old`] takes whatever TLS they have.
 #[cfg(not(target_arch = "wasm32"))]
-pub async fn post(
+pub async fn web(
+    trust: Trust,
+    method: &str,
     url: &str,
     headers: &[(&'static str, String)],
     body: Vec<u8>,
 ) -> Result<(u16, Vec<u8>)> {
     let from = url.find("://").map_or(0, |i| i + 3);
     let to = url[from..].find('/').map_or(url.len(), |i| from + i);
-    let wire = Wire::new(&[url[..to].to_string()], Trust::Old)?;
-    wire.send("POST", &url[to..], headers, body).await
+    let wire = Wire::new(&[url[..to].to_string()], trust)?;
+    wire.send(method, &url[to..], headers, body).await
 }
 
 /// One request with nothing but the household's key.

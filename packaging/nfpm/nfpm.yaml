@@ -33,13 +33,13 @@ section: utils
 priority: optional
 maintainer: monikapurpl3 <monikapurpl3@users.noreply.github.com>
 vendor: Breeze Core
-homepage: https://github.com/monikapurpl3/breeze-core
+homepage: https://github.com/monikapurpl3/breeze-core-native
 license: AGPL-3.0-or-later
 description: |
-  Self-hosted, LAN-first control for Midea air conditioners.
-  REST API and web control panel with device-pairing authentication,
-  server-side schedules and temperature curves. One static binary - no
-  interpreter, no runtime, nothing to install alongside it.
+  Control Midea air conditioners at home, without anybody's cloud.
+  A server with a web page, for the Breeze app and the command line: programs,
+  temperature curves and timers, with post-quantum encryption and logins. One
+  static binary, with nothing to install alongside it.
 
 contents:
   - src: /stage/breeze-core
@@ -77,9 +77,16 @@ contents:
     file_info:
       mode: 0755
 
-  # State directory and the editable service config, both kept on upgrade and
-  # on removal: a V3 unit's token cannot be re-issued by Midea, so deleting
-  # config.json is not a recoverable action.
+  # What it knows: units and their keys, devices, programs. Kept on removal,
+  # like everything below: Midea may never give a unit's key again.
+  - dst: /var/lib/breeze-core
+    type: dir
+    file_info:
+      mode: 0700
+      owner: breeze
+      group: breeze
+  # The settings, and 4.x's files where there are any: read once, never
+  # written, so that installing 4.x again is all it takes to go back.
   - dst: /etc/breeze-core
     type: dir
     file_info:

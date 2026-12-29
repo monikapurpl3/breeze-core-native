@@ -10,9 +10,9 @@
 //! plays backwards. `--dry-run` shows all of it and changes nothing.
 //!
 //! The configurations are the ones in the wiki's "Reverse proxy and TLS",
-//! which hold to the four rules a proxy in front of this must keep:
-//! X-Forwarded-For overwritten (never appended), `--behind-proxy` on the
-//! server, no buffering on the event stream, security headers in one place.
+//! which hold to the three rules a proxy in front of this must keep:
+//! X-Forwarded-For overwritten (never appended), no buffering on the event
+//! stream, security headers in one place.
 //!
 //! Linux only. Windows has its own wizard, which the installer puts next to
 //! the binary; the BSDs, OPNsense and Termux are pointed at the wiki.
@@ -80,6 +80,7 @@ mod linux {
     use std::process::Command;
     use std::time::Duration;
 
+    use breeze_client::Trust;
     use serde::{Deserialize, Serialize};
 
     use super::Options;
@@ -197,7 +198,7 @@ mod linux {
     }
 
     fn config_dir() -> String {
-        breeze_store::config_dir()
+        "/etc/breeze-core".into()
     }
 
     fn journal_path() -> String {
@@ -372,7 +373,7 @@ mod linux {
                 other => {
                     return Err(format!(
                         "unknown --server '{other}': nginx, apache or caddy"
-                    ))
+                    ));
                 }
             }
         } else if found.len() == 1 {
@@ -437,7 +438,9 @@ mod linux {
         if kind == Kind::Apache
             && !(Path::new("/etc/apache2").is_dir() || Path::new("/etc/httpd/conf.d").is_dir())
         {
-            say("This wizard sets Apache up on Debian- and Fedora-style layouts (/etc/apache2 or /etc/httpd/conf.d) only.");
+            say(
+                "This wizard sets Apache up on Debian- and Fedora-style layouts (/etc/apache2 or /etc/httpd/conf.d) only.",
+            );
             return Ok(None);
         }
         Ok(Some(kind))
@@ -484,7 +487,7 @@ mod linux {
 
     /// Explain the record, then check it, as many times as the person likes.
     fn dns(domain: &str) -> Result<bool, String> {
-        let lan = breeze_device::scan::local_ipv4();
+        let lan = own_address();
         say(&format!(
             "For {domain} to reach this machine, two things have to be true, and both are set \
              up outside this machine:"
@@ -551,15 +554,21 @@ mod linux {
     }
 
     fn public_ip() -> Option<IpAddr> {
-        ureq::get("https://api.ipify.org")
-            .timeout(Duration::from_secs(10))
-            .call()
-            .ok()?
-            .into_string()
-            .ok()?
-            .trim()
-            .parse()
-            .ok()
+        let (_, text) = web(Trust::Old, "https://api.ipify.org/").ok()?;
+        String::from_utf8(text).ok()?.trim().parse().ok()
+    }
+
+    /// One request, for a wizard that is not async and in no hurry.
+    fn web(trust: Trust, url: &str) -> breeze_client::Result<(u16, Vec<u8>)> {
+        let url = url.to_string();
+        let ask = move || {
+            tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime")
+                .block_on(breeze_client::web(trust, "GET", &url, &[], Vec::new()))
+        };
+        std::thread::spawn(ask).join().expect("it does not panic")
     }
 
     // --- 3. the configuration ------------------------------------------------------
@@ -657,7 +666,9 @@ mod linux {
         // Checked before anything is reloaded: a broken file never goes live.
         say("Checking the configuration before loading it:");
         if !validate(ctx, kind)? {
-            say("The check failed (above), so nothing has been reloaded. Taking the change back out.");
+            say(
+                "The check failed (above), so nothing has been reloaded. Taking the change back out.",
+            );
             rollback(ctx)?;
             return Ok(None);
         }
@@ -734,7 +745,14 @@ mod linux {
              @notlan not remote_ip {}\n\t\trespond @notlan 403\n{up}\t\t}}\n\t}}\n\n\t\
              # The live updates: never buffered.\n\t@stream path /api/units/stream\n\thandle @stream {{\n{up}\t\t\t\
              flush_interval -1\n\t\t}}\n\t}}\n\n\thandle {{\n{up}\t\t}}\n\t}}\n}}\n{MARK_END}\n",
-            ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16", "127.0.0.1/8", "::1/128"].join(" ")
+            [
+                "10.0.0.0/8",
+                "172.16.0.0/12",
+                "192.168.0.0/16",
+                "127.0.0.1/8",
+                "::1/128"
+            ]
+            .join(" ")
         )
     }
 
@@ -842,11 +860,15 @@ mod linux {
         );
         if !on_path("certbot") {
             let Some(pm) = ctx.pm else {
-                say("certbot is not installed, and I can't tell how to install it here. Install it, then run: certbot --nginx (or --apache)");
+                say(
+                    "certbot is not installed, and I can't tell how to install it here. Install it, then run: certbot --nginx (or --apache)",
+                );
                 return Ok(false);
             };
             if !yes_no("certbot is not installed. Install it now?", true)? {
-                say("Skipping the certificate. Run certbot later; until then this serves plain HTTP only.");
+                say(
+                    "Skipping the certificate. Run certbot later; until then this serves plain HTTP only.",
+                );
                 return Ok(false);
             }
             run_cmd(ctx, &pm.install(&pm.certbot_packages(kind)), true)?;
@@ -904,42 +926,35 @@ mod linux {
     fn behind_proxy(ctx: &mut Ctx, env: &str) -> Result<(), String> {
         heading("5. Breeze Core, behind the proxy");
         say(
-            "Two settings change in Breeze Core's own configuration. BREEZE_HOST becomes \
-             127.0.0.1, so it answers only the proxy on this machine; and --behind-proxy \
-             tells it to read the real client address from the proxy rather than seeing \
-             everyone as 127.0.0.1 -- without it, pairing approval would trust the whole \
-             internet as 'local'.",
+            "Whoever comes through the proxy is known by the address the proxy reports, and \
+             only a proxy on this machine is believed. There is nothing to switch on for that.",
         );
         say(
-            "That means the app and the panel use https://<the name> from now on, at home too. \
-             Most routers handle that (it is called NAT loopback or hairpinning).",
+            "Breeze Core can also be reached at home without the proxy, by this machine's \
+             address. That is encrypted as well, the app finds it by itself, and it goes on \
+             working when the internet does not.",
         );
-        let keep_lan = !yes_no(
-            "Make Breeze Core answer only through the proxy? (recommended)",
+        let home = yes_no(
+            "Let it be reached at home directly too? (recommended)",
             true,
         )?;
-        if keep_lan {
-            say(
-                "Keeping the direct address as well. Then make sure your router does NOT \
-                 forward Breeze Core's own port (8420): with --behind-proxy on, anyone who can \
-                 reach that port directly can claim to be on your network.",
-            );
+        let updated = edit_env(env, home);
+        if updated == env {
+            say("It is set like that already.");
+            return Ok(());
         }
-        let updated = edit_env(env, keep_lan);
         let path = env_path();
         for (before, after) in env.lines().zip(updated.lines()).filter(|(a, b)| a != b) {
             println!("    - {before}\n    + {after}");
         }
-        if updated.lines().count() > env.lines().count() {
-            for added in updated.lines().skip(env.lines().count()) {
-                println!("    + {added}");
-            }
+        for added in updated.lines().skip(env.lines().count()) {
+            println!("    + {added}");
         }
         if !yes_no(
             &format!("Change {path} like that and restart Breeze Core?"),
             true,
         )? {
-            say("Left as it was. Without --behind-proxy the LAN-only checks see only the proxy.");
+            say("Left as it was.");
             return Ok(());
         }
         write_file(ctx, &path, &updated)?;
@@ -947,40 +962,38 @@ mod linux {
         Ok(())
     }
 
-    /// BREEZE_HOST to loopback (unless keeping the LAN bind), and --behind-proxy
-    /// into BREEZE_OPTS, keeping every other line and comment as it was.
-    fn edit_env(env: &str, keep_lan: bool) -> String {
+    /// Everybody at home, or this machine alone; every other line and comment
+    /// stays as it was. An address that somebody chose is one at home already.
+    fn edit_env(env: &str, home: bool) -> String {
         let mut out = Vec::new();
-        let (mut saw_host, mut saw_opts) = (false, false);
+        let mut saw = false;
         for line in env.lines() {
-            if line.starts_with("BREEZE_HOST=") {
-                saw_host = true;
-                out.push(if keep_lan {
-                    line.to_string()
-                } else {
-                    "BREEZE_HOST=127.0.0.1".into()
-                });
-            } else if let Some(rest) = line.strip_prefix("BREEZE_OPTS=") {
-                saw_opts = true;
-                let opts = rest.trim().trim_matches('"');
-                out.push(if opts.split_whitespace().any(|o| o == "--behind-proxy") {
-                    line.to_string()
-                } else if opts.is_empty() {
-                    "BREEZE_OPTS=--behind-proxy".into()
-                } else {
-                    format!("BREEZE_OPTS=\"{opts} --behind-proxy\"")
-                });
-            } else {
+            let Some(at) = line.strip_prefix("BREEZE_HOST=") else {
                 out.push(line.to_string());
-            }
+                continue;
+            };
+            saw = true;
+            let here = at.starts_with("127.") || at == "::1" || at.is_empty();
+            out.push(match (home, here) {
+                (true, true) => "BREEZE_HOST=0.0.0.0".into(),
+                (false, false) => "BREEZE_HOST=127.0.0.1".into(),
+                _ => line.to_string(),
+            });
         }
-        if !saw_host && !keep_lan {
-            out.push("BREEZE_HOST=127.0.0.1".into());
-        }
-        if !saw_opts {
-            out.push("BREEZE_OPTS=--behind-proxy".into());
+        if !saw && home {
+            out.push("BREEZE_HOST=0.0.0.0".into());
         }
         out.join("\n") + "\n"
+    }
+
+    /// The address this machine has at home: the one it would leave by.
+    fn own_address() -> Option<std::net::Ipv4Addr> {
+        let s = std::net::UdpSocket::bind("0.0.0.0:0").ok()?;
+        s.connect("192.0.2.1:9").ok()?;
+        match s.local_addr().ok()?.ip() {
+            IpAddr::V4(ip) if !ip.is_unspecified() => Some(ip),
+            _ => None,
+        }
     }
 
     fn restart_breeze(ctx: &Ctx) -> Result<(), String> {
@@ -1013,12 +1026,22 @@ mod linux {
         }
         if tls {
             let url = format!("https://{domain}/api/health");
-            match ureq::get(&url).timeout(Duration::from_secs(10)).call() {
-                Ok(r) => say(&format!(
-                    "{url} answers ({}), certificate and all.",
-                    r.status()
-                )),
-                Err(e) => say(&format!(
+            // As a browser would, and then as strictly as the app does.
+            match (web(Trust::Old, &url), web(Trust::Public, &url)) {
+                (_, Ok((status, _))) => {
+                    say(&format!("{url} answers ({status}), certificate and all."));
+                }
+                (Ok(_), Err(e)) => {
+                    say(&format!(
+                        "{url} works in a browser, but the Breeze app will refuse it: {e}."
+                    ));
+                    say(
+                        "The app takes nothing less than a post-quantum key exchange. nginx and \
+                         Apache have it with OpenSSL 3.5 or newer, Caddy since 2.10. Update the \
+                         proxy, or let the app use the address at home.",
+                    );
+                }
+                (Err(e), _) => say(&format!(
                     "{url} did not answer from here ({e}). From inside your network that can \
                      just be the router not doing NAT loopback; try it from a phone on mobile \
                      data before worrying."
@@ -1318,9 +1341,10 @@ mod linux {
             assert!(a.contains("X-Forwarded-For   \"expr=%{REMOTE_ADDR}\""));
             // Not as a directive: the comment saying so is allowed to name it.
             let c = caddy_block("b.example.com", "8420");
-            assert!(!c
-                .lines()
-                .any(|l| !l.trim_start().starts_with('#') && l.contains("trusted_proxies")));
+            assert!(
+                !c.lines()
+                    .any(|l| !l.trim_start().starts_with('#') && l.contains("trusted_proxies"))
+            );
         }
 
         #[test]
@@ -1353,16 +1377,17 @@ mod linux {
 
         #[test]
         fn the_env_edit_keeps_everything_else() {
-            let before = "# comment\nBREEZE_HOST=192.168.1.10\nBREEZE_PORT=8420\nBREEZE_OPTS=\n#BREEZE_WORKERS=8\n";
-            let after = edit_env(before, false);
+            let before = "# comment\nBREEZE_HOST=127.0.0.1\nBREEZE_PORT=8420\nBREEZE_OPTS=\n#BREEZE_WORKERS=8\n";
+            let home = "# comment\nBREEZE_HOST=0.0.0.0\nBREEZE_PORT=8420\nBREEZE_OPTS=\n#BREEZE_WORKERS=8\n";
+            assert_eq!(edit_env(before, true), home);
+            assert_eq!(edit_env(home, true), home);
+            assert_eq!(edit_env(home, false), before);
+            // One that somebody chose stays.
             assert_eq!(
-                after,
-                "# comment\nBREEZE_HOST=127.0.0.1\nBREEZE_PORT=8420\nBREEZE_OPTS=--behind-proxy\n#BREEZE_WORKERS=8\n"
+                edit_env("BREEZE_HOST=192.168.1.10\n", true),
+                "BREEZE_HOST=192.168.1.10\n"
             );
-            // Idempotent, and an existing option is kept.
-            assert_eq!(edit_env(&after, false), after);
-            let other = edit_env("BREEZE_OPTS=--foo\n", true);
-            assert_eq!(other, "BREEZE_OPTS=\"--foo --behind-proxy\"\n");
+            assert_eq!(edit_env("#x\n", true), "#x\nBREEZE_HOST=0.0.0.0\n");
         }
     }
 }

@@ -141,7 +141,7 @@ selected() {
 # whose code has not changed since its tag, when HEAD is only packaging work
 # on top. It is accepted only if the code is byte-identical to that commit's.
 if [ -n "${BREEZE_COMMIT:-}" ]; then
-  code=(crates static Cargo.toml Cargo.lock)
+  code=(crates Cargo.toml Cargo.lock)
   if ! git diff --quiet "$BREEZE_COMMIT" -- "${code[@]}" 2>/dev/null; then
     echo "!! BREEZE_COMMIT=$BREEZE_COMMIT, but the code differs from it:"
     git diff --stat "$BREEZE_COMMIT" -- "${code[@]}" | tail -3
@@ -152,6 +152,16 @@ elif git rev-parse --short HEAD >/dev/null 2>&1; then
   BREEZE_COMMIT="$(git rev-parse --short HEAD)"
   git diff --quiet HEAD 2>/dev/null || BREEZE_COMMIT="$BREEZE_COMMIT-dirty"
   export BREEZE_COMMIT
+fi
+
+# The web UI goes into the binary. Built once, for every target, and again when
+# anything it is made of has changed.
+web="$REPO/crates/breeze-web"
+made="$(find "$web/dist" -name 'index.html.br' 2>/dev/null | head -1)"
+if [ -z "$made" ] || [ -n "$(find Cargo.lock crates/breeze-{web,api,client,login,words} -newer "$made" \
+     -type f -not -path '*/dist/*' -print -quit)" ]; then
+  echo "=== the web UI"
+  "$web/build.sh"
 fi
 
 mkdir -p "$OUT" "$DIST"
@@ -172,7 +182,7 @@ while IFS='|' read -r label target note; do
       cc="$(shim "cc-$target" node "$REPO/packaging/cross/zcc.js" "${target%%-*}-netbsd")"
       ar="$(shim "ar-$target" "$ZIG" ar)"
       env "CARGO_TARGET_${upper}_LINKER=$cc" "CC_${under}=$cc" "AR_${under}=$ar" \
-        cargo build --release --target "$target"
+        cargo build --release -p breeze-core --target "$target"
       ;;
     *-unknown-openbsd)
       # Tier 3, so std is built from source. IBT: OpenBSD enforces it on amd64,
@@ -191,7 +201,7 @@ while IFS='|' read -r label target note; do
       env "CARGO_TARGET_${upper}_LINKER=$cc" "CC_${under}=$cc" "AR_${under}=$ar" \
           "CFLAGS_${under}=-fcf-protection=branch" \
           "CARGO_TARGET_${upper}_RUSTFLAGS=-Zcf-protection=branch" \
-        cargo +"$OPENBSD_TOOLCHAIN" build --release --target "$target" -Zbuild-std=std,panic_abort
+        cargo +"$OPENBSD_TOOLCHAIN" build --release -p breeze-core --target "$target" -Zbuild-std=std,panic_abort
       ;;
     loongarch64-*)
       # Rust's loongarch64 musl target links dynamically unless told otherwise,
@@ -201,13 +211,13 @@ while IFS='|' read -r label target note; do
       ar="$(shim "ar-$target" "$ZIG" ar)"
       env "CARGO_TARGET_${upper}_LINKER=$cc" "CC_${under}=$cc" "AR_${under}=$ar" \
           "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+crt-static -C link-self-contained=no" \
-        cargo build --release --target "$target"
+        cargo build --release -p breeze-core --target "$target"
       ;;
     *windows-msvc)
       # The host toolchain already targets this; zigbuild would only get in the
       # way, and the MSVC linker is what produces a binary Windows runs without
       # a shipped libc.
-      cargo build --release --target "$target"
+      cargo build --release -p breeze-core --target "$target"
       exe=".exe"
       ;;
     *-apple-darwin)
@@ -218,14 +228,14 @@ while IFS='|' read -r label target note; do
       fw="$REPO/packaging/macos"
       command -v cygpath >/dev/null 2>&1 && fw="$(cygpath -m "$fw")"
       env "CARGO_TARGET_$(echo "$target" | tr 'a-z-' 'A-Z_')_RUSTFLAGS=-C link-arg=-F$fw" \
-        cargo zigbuild --release --target "$target"
+        cargo zigbuild --release -p breeze-core --target "$target"
       ;;
     *)
       # RUSTFLAGS is deliberately not set here: +crt-static is already the
       # default for musl targets, and forcing it on the glibc one produces a
       # binary that dies inside getaddrinfo — which surfaces only when cloud
       # pairing is used, long after any test that would have caught it.
-      cargo zigbuild --release --target "$target"
+      cargo zigbuild --release -p breeze-core --target "$target"
       ;;
   esac
 

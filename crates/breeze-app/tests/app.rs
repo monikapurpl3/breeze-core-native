@@ -1,7 +1,7 @@
 //! The app against the real server, with a pretend unit behind it: what
 //! somebody does, and what they see.
 
-#[path = "../../breeze-server/tests/pretend/mod.rs"]
+#[path = "../../breeze-core/tests/pretend/mod.rs"]
 mod pretend;
 
 use std::collections::HashMap;
@@ -13,9 +13,9 @@ use std::time::{Duration, Instant};
 use breeze_api::{Control, Mode, Swing};
 use breeze_app::{Action, App, Choice, Level, Likes, Screen, Secrets, Shell, Stage, Theme};
 use breeze_client::Admin;
-use breeze_server::door::Legacy;
-use breeze_server::start::{Settings, prepare};
-use breeze_server::testing::Folder;
+use breeze_core::door::Legacy;
+use breeze_core::start::{Settings, prepare};
+use breeze_core::testing::Folder;
 use serde_json::json;
 
 const KEY: &str = "the-household-key";
@@ -98,7 +98,7 @@ impl Server {
                 let (l, tls, app) = prepare(&s).await.unwrap();
                 up.send(l.local_addr().unwrap().port()).unwrap();
                 tokio::select! {
-                    r = breeze_server::serve::run(l, tls, app) => r.unwrap(),
+                    r = breeze_core::serve::run(l, tls, app) => r.unwrap(),
                     _ = stopped => {}
                 }
             });
