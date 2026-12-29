@@ -141,6 +141,29 @@ device rather than adding one (the owner's phone then stops working, which
 gets noticed), it is listed as such, and v1, a bare token, may do it from the
 home network only.
 
+## The app
+
+`crates/breeze-app` is the app without a screen: servers, logins, the
+connection, what was asked for and is not done yet, and every sentence that
+is not simply a label. It gives a `Screen`, everything there is to show, and
+takes an `Action`, what somebody did. So all of it is tested here, against
+the real server, and nothing of it on a phone.
+
+Around it, in the app's own repository, are the screens, in Jetpack Compose,
+and a bridge of three calls in (`start`, `unlocked`, `act`) and two back
+(`show`, `keep`), each of them bytes. Another platform needs those five and
+its own screens.
+
+- What there was last time is on disk, unencrypted and without any secret, so
+  that `start` can return the first screen before the phone has unlocked
+  anything. The logins are encrypted with a key that never leaves the phone.
+- A change is on the screen at once and marked as under way. What the unit
+  refuses goes back and is said.
+- Nothing is listened to while nobody looks. A widget's button or a car is
+  somebody who looks, for as long as it takes.
+- A page that wants to know something once asks when it is opened, and it is
+  forgotten when it is closed.
+
 ## Order
 
 1. `breeze-unit` and `breeze-login`: done.
@@ -148,7 +171,7 @@ home network only.
    done. Asking Midea for a unit's key, and backups, still are not.
 3. The web UI: done, but for that. `crates/breeze-web/build.sh` makes it, and
    the server is compiled with what that leaves in `dist/`.
-4. The app. 5. The CLI. Then packages, then the other ports.
+4. The app: there, but for its release and a real phone. 5. The CLI. Then packages, then the other ports.
 
 Tests against 4.4.0 stay the rule: the same requests to both, the same
 answers, wherever v5 means to answer the same.

@@ -162,6 +162,29 @@ logs in and asks. Release builds, on a freshly started Android 16 emulator
 - 2.6.1's saved logins can be read by another app with the same id: the
   library that encrypts them is plain Java without Flutter in it.
 
+## Moving over, tried with the real programs
+
+2.6.1 was paired with a real 4.4.0, given settings, and updated to 3.0 in
+place; then, with the app open, the server was replaced by a v5 one. In the
+end nobody had to pair, type or press anything. On the way there:
+
+- **2.6.1's keys were not read.** Dart writes them as URL-safe base64 without
+  padding; the reader wanted the ordinary kind, and so did its test, which was
+  written by the same person with the same idea. Everybody would have had to
+  pair again. What another program writes is only known from that program.
+- **"This server has moved to v3 logins. Update Breeze"**, said the updated
+  Breeze, when the server became v5 underneath it. It went on trying its old
+  way in. Now it begins again from the start as soon as an old server breaks
+  off or says no, and moves over without a word.
+- **An app closed and opened again at once took itself for closed.** Android
+  stops the old activity after it has started the new one. They have to be
+  counted.
+- A button that is given a new description in Compose with
+  `clearAndSetSemantics` can be read by a screen reader and no longer pressed.
+- What only home may ask must not be asked from elsewhere, not even once to
+  find out: behind fail2ban one refusal can shut out the whole house. The
+  server says who it thinks is asking; that is asked first.
+
 ## v3 logins
 
 | | |
