@@ -3,13 +3,22 @@
 //! that does not have to be.
 
 pub mod api;
+pub mod clock;
 pub mod door;
+pub mod history;
+pub mod house;
 pub mod import;
 pub mod keep;
 pub mod legacy;
+pub mod log;
+pub mod plans;
+pub mod programs;
+pub mod report;
 pub mod serve;
 pub mod start;
 #[doc(hidden)]
 pub mod testing;
+pub mod timekeeper;
+pub mod timers;
 pub mod tls;
 pub mod units;

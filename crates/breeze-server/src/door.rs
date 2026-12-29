@@ -274,11 +274,15 @@ impl Door {
             .map(Some)
     }
 
+    /// Whether a device, or an old login, is still welcome.
+    pub fn knows(&self, id: &str) -> bool {
+        self.devices.devices.iter().any(|d| d.id == id)
+            || self.devices.old.iter().any(|d| d.id == id)
+    }
+
     /// Forget a device, or an old login, and end what it has open.
     pub fn revoke(&mut self, id: &str) -> io::Result<bool> {
-        let known =
-            |d: &Devices| d.devices.iter().any(|x| x.id == id) || d.old.iter().any(|x| x.id == id);
-        if !known(&self.devices) {
+        if !self.knows(id) {
             return Ok(false);
         }
         self.devices.change(|all| {

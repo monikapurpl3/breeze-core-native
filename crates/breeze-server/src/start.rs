@@ -10,14 +10,17 @@ use std::time::{SystemTime, UNIX_EPOCH};
 use base64::Engine as _;
 use breeze_login::keys::Identity;
 use breeze_login::{hex, unhex};
-use serde_json::Value;
 use tokio::net::TcpListener;
+use tokio::sync::watch;
 
 use crate::api::{App, VERSION};
 use crate::door::{Door, Legacy, UPGRADE_FOR};
+use crate::house::House;
 use crate::keep::{self, Devices, Kept, Server};
-use crate::units::Known;
-use crate::{import, serve, tls};
+use crate::programs::Program;
+use crate::report::About;
+use crate::timers::Timer;
+use crate::{clock, import, log, serve, tls};
 
 pub struct Settings {
     pub at: SocketAddr,
@@ -30,6 +33,9 @@ pub struct Settings {
     pub names: String,
     /// A certificate of the administrator's own: chain and key, PEM.
     pub cert: Option<(PathBuf, PathBuf)>,
+    pub state_log: Option<PathBuf>,
+    /// In seconds.
+    pub log_every: u64,
 }
 
 fn now() -> u64 {
@@ -53,6 +59,8 @@ pub async fn prepare(
     let mut server: Kept<Server> = Kept::open(&s.home, "server.json")?;
     let mut devices: Kept<Devices> = Kept::open(&s.home, "devices.json")?;
     let mut units: Kept<Vec<keep::Unit>> = Kept::open(&s.home, "units.json")?;
+    let mut programs: Kept<Vec<Program>> = Kept::open(&s.home, "programs.json")?;
+    let mut timers: Kept<Vec<Timer>> = Kept::open(&s.home, "timers.json")?;
     if server.identity.is_empty() {
         let found = import::from_4x(&s.from)?;
         let key = found
@@ -70,8 +78,8 @@ pub async fn prepare(
             );
             units.change(|u| *u = f.units)?;
             devices.change(|d| d.old = f.old)?;
-            Kept::<Vec<Value>>::open(&s.home, "programs.json")?.change(|p| *p = f.programs)?;
-            Kept::<Vec<Value>>::open(&s.home, "timers.json")?.change(|t| *t = f.timers)?;
+            programs.change(|p| *p = f.programs)?;
+            timers.change(|t| *t = f.timers)?;
         }
         // Last: until this is written, the next start begins again.
         server.change(|v| {
@@ -127,9 +135,26 @@ pub async fn prepare(
     }
     let app = Rc::new(App {
         door: RefCell::new(door),
-        units: RefCell::new(units.iter().cloned().map(Known::start).collect()),
+        house: RefCell::new(House::new(units)),
+        programs: RefCell::new(programs),
+        timers: RefCell::new(timers),
+        record: RefCell::default(),
+        news: watch::Sender::default(),
+        scanning: tokio::sync::Mutex::default(),
+        about: About {
+            at: listener.local_addr()?,
+            home: s.home.clone(),
+            own_certificate: s.cert.is_none(),
+            state_log: s.state_log.clone(),
+            started: clock::unix(),
+        },
         api_key: server.api_key.clone(),
     });
+    tokio::task::spawn_local(app.clone().keep_time());
+    tokio::task::spawn_local(app.clone().look_for_lost());
+    if let Some(path) = &s.state_log {
+        tokio::task::spawn_local(log::keep(app.clone(), path.clone(), s.log_every));
+    }
     Ok((listener, tls, app))
 }
 

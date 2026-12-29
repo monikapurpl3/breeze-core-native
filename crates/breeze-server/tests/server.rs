@@ -12,6 +12,7 @@ use breeze_login::keys::{Identity, Public};
 use breeze_login::pair;
 use breeze_login::session::{Login, Speaker};
 use breeze_proto::{frame, lan, packet, security};
+use breeze_server::api::App;
 use breeze_server::door::Legacy;
 use breeze_server::start::{Settings, prepare};
 use breeze_server::testing::Folder;
@@ -347,6 +348,8 @@ async fn read(r: http::Response<Incoming>) -> (u16, Value) {
 struct Home {
     dir: Folder,
     port: u16,
+    unit_port: u16,
+    app: Rc<App>,
     told: Arc<Mutex<Vec<u8>>>,
 }
 
@@ -358,6 +361,8 @@ fn settings(dir: &Path, legacy: Legacy) -> Settings {
         legacy,
         names: "ac.example.org".into(),
         cert: None,
+        state_log: None,
+        log_every: 300,
     }
 }
 
@@ -409,17 +414,24 @@ async fn home(legacy: Legacy) -> Home {
         {"token_id": "old-key", "label": "Newer phone", "auth_version": 2, "token_hash": null, "public_key": STANDARD.encode(old.verifying_key().as_bytes()), "created_at": 2.5}]}),
     );
     write("programs.json", json!({"programs": []}));
-    let port = start(&dir, legacy).await;
-    Home { dir, port, told }
+    let (unit_port, (port, app)) = (port, start(&dir, legacy).await);
+    Home {
+        dir,
+        port,
+        unit_port,
+        app,
+        told,
+    }
 }
 
-async fn start(dir: &Path, legacy: Legacy) -> u16 {
+async fn start(dir: &Path, legacy: Legacy) -> (u16, Rc<App>) {
     let (listener, tls, app) = prepare(&settings(dir, legacy)).await.unwrap();
     let port = listener.local_addr().unwrap().port();
-    tokio::task::spawn_local(async move {
-        breeze_server::serve::run(listener, tls, Rc::clone(&app)).await
-    });
-    port
+    let running = app.clone();
+    tokio::task::spawn_local(
+        async move { breeze_server::serve::run(listener, tls, running).await },
+    );
+    (port, app)
 }
 
 fn local<F: Future<Output = ()>>(f: F) {
@@ -670,7 +682,7 @@ fn a_restart_forgets_sessions_but_nobody_else() {
         let mut c = Client::new(h.port).await;
         let me = Identity::new();
         let (server, _) = c.pair(&me).await;
-        let mut c = Client::new(start(&h.dir, Legacy::Upgrade).await).await;
+        let mut c = Client::new(start(&h.dir, Legacy::Upgrade).await.0).await;
         assert_eq!(
             c.login(&me, &server).await,
             204,
@@ -841,7 +853,7 @@ fn old_logins_work_or_do_not_as_the_setting_says() {
             .0,
             401
         );
-        let port = start(&h.dir, Legacy::Refuse).await;
+        let port = start(&h.dir, Legacy::Refuse).await.0;
         assert_eq!(
             plain(
                 port,
@@ -929,7 +941,7 @@ fn taking_over_from_4x_leaves_its_files_alone() {
         assert_eq!(all(&h.dir.join("v4")), before);
         // And what 4.x does afterwards is not taken over again.
         std::fs::write(h.dir.join("v4/config.json"), "{\"api_key\": \"another\"}").unwrap();
-        let mut c = Client::new(start(&h.dir, Legacy::Upgrade).await).await;
+        let mut c = Client::new(start(&h.dir, Legacy::Upgrade).await.0).await;
         assert_eq!(
             c.key("GET", "/api/auth/devices", Value::Null)
                 .await
@@ -939,5 +951,363 @@ fn taking_over_from_4x_leaves_its_files_alone() {
                 .len(),
             2
         );
+    });
+}
+
+/// A phone that is paired and logged in.
+async fn phone(h: &Home) -> Client {
+    let mut c = Client::new(h.port).await;
+    let me = Identity::new();
+    let (server, _) = c.pair(&me).await;
+    assert_eq!(c.login(&me, &server).await, 204);
+    c
+}
+
+const BEDROOM: &str = "153931628470980";
+
+#[test]
+fn programs_are_kept_and_applied() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        let warm = json!({"name": "Warm", "unit_ids": [BEDROOM], "favourite": {"operational_mode": "HEAT", "target_temperature": 23.5}});
+        let (status, v) = c.ask("POST", "/api/programs", warm.clone()).await;
+        assert_eq!(
+            (
+                status,
+                &v["kind"],
+                &v["enabled"],
+                &v["favourite"]["fan_speed"]
+            ),
+            (201, &json!("favourite"), &json!(true), &Value::Null)
+        );
+        let one = format!("/api/programs/{}", v["id"].as_str().unwrap());
+        assert_eq!(c.ask("GET", &one, Value::Null).await, (200, v));
+        let (status, v) = c.ask("POST", &format!("{one}/apply"), Value::Null).await;
+        assert_eq!(
+            (
+                status,
+                &v[0]["operational_mode"],
+                &v[0]["target_temperature"]
+            ),
+            (200, &json!("HEAT"), &json!(23.5))
+        );
+        // For every unit, and one has no key: said, with its name.
+        let mut all = warm;
+        all["unit_ids"] = json!([]);
+        assert_eq!(c.ask("PUT", &one, all).await.0, 200);
+        let (status, v) = c.ask("POST", &format!("{one}/apply"), Value::Null).await;
+        assert_eq!(
+            (status, &v["detail"]),
+            (
+                503,
+                &json!("Attic: unit has no V3 token and key configured")
+            )
+        );
+        let night = json!({"name": "Night", "kind": "schedule", "schedule": []});
+        let id = c.ask("POST", "/api/programs", night).await.1["id"].clone();
+        let (status, _) = c
+            .ask(
+                "POST",
+                &format!("/api/programs/{}/apply", id.as_str().unwrap()),
+                Value::Null,
+            )
+            .await;
+        assert_eq!(status, 400);
+        assert_eq!(c.ask("DELETE", &one, Value::Null).await.0, 204);
+        assert_eq!(c.ask("DELETE", &one, Value::Null).await.0, 404);
+        // The rest is there after a restart.
+        let kept = std::fs::read_to_string(h.dir.join("v5/programs.json")).unwrap();
+        assert!(kept.contains("Night") && !kept.contains("Warm"));
+        assert_eq!(
+            c.ask("GET", "/api/programs/status", Value::Null).await.1["running"],
+            true
+        );
+    });
+}
+
+/// `HH:MM` and the weekday, some minutes from now, on the server's clock.
+fn soon(minutes: i64) -> (String, u8) {
+    use breeze_server::clock::{Minute, Now, spelled};
+    let m = Now::read().wall.div_euclid(60) + minutes;
+    (spelled(m * 60, "%H:%M"), Minute(m).weekday())
+}
+
+#[test]
+fn what_falls_due_is_done_on_time() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        let told = |i: usize| h.told.lock().unwrap()[i];
+        // A curve applies as soon as it is there, and does not insist when
+        // somebody has another idea.
+        let curve = json!({"name": "Day", "kind": "curve", "unit_ids": [BEDROOM],
+            "curve": {"operational_mode": "COOL", "fan_speed": 40, "points": [{"time": "12:00", "temperature": 19.0}]}});
+        let (_, v) = c.ask("POST", "/api/programs", curve).await;
+        until(|| told(2) == 2 << 5 | 3 && told(3) == 40).await;
+        let path = format!("/api/units/{BEDROOM}/control");
+        c.ask("POST", &path, json!({"target_temperature": 25}))
+            .await;
+        let off = json!({"unit_ids": [BEDROOM], "minutes": 60});
+        assert_eq!(c.ask("POST", "/api/timers", off).await.0, 201);
+        tokio::time::sleep(Duration::from_millis(300)).await;
+        assert_eq!(told(2), 2 << 5 | 9, "25 degrees still");
+        c.ask(
+            "DELETE",
+            &format!("/api/programs/{}", v["id"].as_str().unwrap()),
+            Value::Null,
+        )
+        .await;
+
+        // A timer goes off at its second, once, and is gone.
+        let short = breeze_server::timers::Timer {
+            id: "short".into(),
+            kind: breeze_server::timers::Kind::Sleep,
+            unit_ids: vec![BEDROOM.into()],
+            label: String::new(),
+            created: 0,
+            at: breeze_server::clock::unix() + 2,
+            settings: serde_json::from_value(json!({"power_state": false})).unwrap(),
+        };
+        let at = short.at;
+        h.app.timers.borrow_mut().change(|t| t.push(short)).unwrap();
+        h.app.tell(breeze_server::api::Topic::Timers);
+        assert_eq!(
+            c.ask("GET", "/api/timers", Value::Null)
+                .await
+                .1
+                .as_array()
+                .unwrap()
+                .len(),
+            2
+        );
+        until(|| told(1) == 0).await;
+        assert!((0..=1).contains(&(breeze_server::clock::unix() - at)));
+        let (_, v) = c.ask("GET", "/api/timers", Value::Null).await;
+        assert_eq!(
+            (v.as_array().unwrap().len(), &v[0]["minutes"]),
+            (1, &json!(60))
+        );
+    });
+}
+
+/// Waits for the turn of a real minute: up to a minute long.
+#[test]
+fn a_schedule_goes_off_at_the_turn_of_its_minute() {
+    let r = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    let turn = async {
+        // Not so close to the turn that it passes while we write.
+        let into = breeze_server::clock::unix().rem_euclid(60);
+        let minutes = if into > 55 { 2 } else { 1 };
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        let ((time, day), (never, _)) = (soon(minutes), soon(minutes));
+        let wrong = (day + 1) % 7;
+        let p = json!({"name": "Up", "kind": "schedule", "unit_ids": [BEDROOM], "schedule": [
+            {"days": [day], "time": time, "settings": {"target_temperature": 17}},
+            {"days": [wrong], "time": never, "settings": {"power_state": false}}]});
+        assert_eq!(c.ask("POST", "/api/programs", p).await.0, 201);
+        until(|| h.told.lock().unwrap()[2] & 0xF == 1).await;
+        let late = breeze_server::clock::unix().rem_euclid(60);
+        assert!(late <= 1, "{late} s into the minute");
+        assert_eq!(h.told.lock().unwrap()[1], 1, "not on the wrong day");
+    };
+    tokio::task::LocalSet::new().block_on(&r, async {
+        tokio::time::timeout(Duration::from_secs(130), turn)
+            .await
+            .expect("in time")
+    });
+}
+
+/// The household's clients, while others change it.
+async fn until(f: impl Fn() -> bool) {
+    while !f() {
+        tokio::time::sleep(Duration::from_millis(5)).await;
+    }
+}
+
+#[test]
+fn timers_over_the_api() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        let (status, v) = c
+            .ask(
+                "POST",
+                "/api/timers",
+                json!({"unit_ids": [BEDROOM], "minutes": 30}),
+            )
+            .await;
+        assert_eq!(
+            (status, &v["kind"], &v["settings"]),
+            (201, &json!("sleep"), &json!({"power_state": false}))
+        );
+        let start = json!({"unit_ids": [BEDROOM], "days": 2, "at": "07:30"});
+        assert_eq!(c.ask("POST", "/api/timers", start).await.0, 201);
+        // Another one of a kind takes the place of the first; the other kind
+        // is not shown to who does not ask.
+        assert_eq!(
+            c.ask(
+                "POST",
+                "/api/timers",
+                json!({"unit_ids": [BEDROOM], "minutes": 45})
+            )
+            .await
+            .0,
+            201
+        );
+        let (_, v) = c.ask("GET", "/api/timers", Value::Null).await;
+        assert_eq!(
+            (v.as_array().unwrap().len(), &v[0]["minutes"]),
+            (1, &json!(45))
+        );
+        let (_, v) = c.ask("GET", "/api/timers?kind=all", Value::Null).await;
+        assert_eq!(v.as_array().unwrap().len(), 2);
+        assert_eq!(c.ask("GET", "/api/timers?kind=x", Value::Null).await.0, 422);
+        let (status, v) = c
+            .ask(
+                "POST",
+                "/api/timers",
+                json!({"unit_ids": ["1", BEDROOM], "minutes": 45}),
+            )
+            .await;
+        assert_eq!((status, &v["detail"]), (404, &json!("unknown unit(s): 1")));
+        let (_, s) = c.ask("GET", "/api/timers/status", Value::Null).await;
+        assert_eq!(s["pending"], 2);
+        let (_, v) = c.ask("GET", "/api/timers?kind=start", Value::Null).await;
+        let one = format!("/api/timers/{}", v[0]["id"].as_str().unwrap());
+        assert_eq!(c.ask("DELETE", &one, Value::Null).await.0, 204);
+        assert_eq!(c.ask("DELETE", &one, Value::Null).await.0, 404);
+    });
+}
+
+#[test]
+fn units_are_renamed_and_forgotten_and_everybody_hears_of_it() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        let r = c.signed("GET", "/api/units/stream", &Value::Null);
+        let mut events = c.send(r).await.into_body();
+        let one = format!("/api/units/{BEDROOM}");
+        let (status, v) = c.ask("PATCH", &one, json!({"name": "  Blue room "})).await;
+        assert_eq!(
+            (status, v),
+            (
+                200,
+                json!({"id": BEDROOM, "name": "Blue room", "ip": "127.0.0.1", "port": h.unit_port, "has_v3_credentials": true})
+            )
+        );
+        hear(
+            &mut events,
+            &["event: changed\ndata: \"units\"", "\"Blue room\""],
+        )
+        .await;
+        assert_eq!(
+            c.ask("PATCH", &one, json!({"name": " "})).await.1["detail"],
+            "name must not be empty"
+        );
+        assert_eq!(c.ask("DELETE", "/api/units/7", Value::Null).await.0, 204);
+        assert_eq!(
+            c.ask("GET", "/api/config", Value::Null).await.1["units"]
+                .as_array()
+                .unwrap()
+                .len(),
+            1
+        );
+        // The history went on through the new name.
+        let (_, v) = c.ask("GET", &format!("{one}/history"), Value::Null).await;
+        assert_eq!(
+            (&v["id"], &v["samples"][0]["operational_mode"]),
+            (&json!(BEDROOM), &json!("COOL"))
+        );
+        // Nobody answers at an address without a unit, and nothing is added.
+        let (status, v) = c.ask("POST", "/api/units", json!({"ip": "10.0.0"})).await;
+        assert_eq!(
+            (status, &v["detail"]),
+            (422, &json!("'10.0.0' is not an IPv4 address"))
+        );
+        let half = json!({"ip": "10.255.255.1", "token": "ab"});
+        assert_eq!(c.ask("POST", "/api/units", half).await.0, 422);
+        assert_eq!(
+            c.ask("GET", "/api/units/scan?subnet=8.8.8.0%2F24", Value::Null)
+                .await
+                .0,
+            400
+        );
+    });
+}
+
+async fn hear(events: &mut Incoming, all: &[&str]) {
+    let mut text = String::new();
+    while !all.iter().all(|a| text.contains(a)) {
+        let f = events.frame().await.expect("the stream goes on").unwrap();
+        text += std::str::from_utf8(&f.into_data().unwrap()).unwrap();
+    }
+}
+
+#[test]
+fn a_revoked_phone_stops_hearing() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let (mut lost, mut admin) = (Client::new(h.port).await, phone(&h).await);
+        let me = Identity::new();
+        let (server, _) = lost.pair(&me).await;
+        lost.login(&me, &server).await;
+        let mut streams = Vec::new();
+        for c in [&mut lost, &mut admin] {
+            let r = c.signed("GET", "/api/units/stream", &Value::Null);
+            let mut events = c.send(r).await.into_body();
+            hear(&mut events, &["Bedroom"]).await;
+            streams.push(events);
+        }
+        let id = breeze_login::hex(&me.public().id());
+        admin
+            .key("DELETE", &format!("/api/auth/devices/{id}"), Value::Null)
+            .await;
+        while let Some(f) = streams[0].frame().await {
+            let f = f.unwrap().into_data().unwrap();
+            assert!(!std::str::from_utf8(&f).unwrap().contains("changed"));
+        }
+        hear(&mut streams[1], &["data: \"devices\""]).await;
+    });
+}
+
+#[test]
+fn the_server_says_how_it_is_and_no_secrets() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let mut c = phone(&h).await;
+        c.ask("GET", "/api/units/state", Value::Null).await;
+        let (status, v) = c.ask("GET", "/api/system", Value::Null).await;
+        assert_eq!(
+            (
+                status,
+                &v["units"][0]["online"],
+                &v["connection"]["scheme"],
+                &v["settings"]["legacy_logins"]
+            ),
+            (200, &json!(true), &json!("https"), &json!("upgrade"))
+        );
+        let r = c
+            .request("GET", "/metrics", &Value::Null)
+            .header("x-api-key", API_KEY);
+        let r = c.send(r.body(Full::default()).unwrap()).await;
+        let b = r.into_body().collect().await.unwrap().to_bytes();
+        let m = std::str::from_utf8(&b).unwrap();
+        assert!(m.contains("breeze_unit_indoor_temperature_celsius{unit=\"153931628470980\",name=\"Bedroom\"} 21.0\n"), "{m}");
+        assert!(!m.contains("Attic"), "nothing is known of it");
+        let config = c.ask("GET", "/api/config", Value::Null).await.1;
+        for text in [v.to_string(), config.to_string(), m.to_string()] {
+            for secret in [
+                API_KEY,
+                &breeze_login::hex(&KEY),
+                &breeze_login::hex(&[9; 64]),
+            ] {
+                assert!(!text.contains(secret));
+            }
+        }
     });
 }

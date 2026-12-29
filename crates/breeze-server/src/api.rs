@@ -19,31 +19,67 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq as _;
-use tokio::sync::mpsc;
+use tokio::sync::{Mutex, mpsc, watch};
+use tokio::task::JoinSet;
 
 use crate::door::{Door, Legacy, is_home};
+use crate::house::House;
+use crate::keep::Kept;
 use crate::legacy::Presented;
-use crate::units::{self, Control, Known, NO_KEY};
+use crate::programs::Program;
+use crate::report::About;
+use crate::timekeeper::Record;
+use crate::timers::Timer;
+use crate::units::{self, Control, NO_KEY};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Only what really works: apps show what is in here.
-const FEATURES: [&str; 7] = [
+pub const FEATURES: [&str; 18] = [
     "batch_state",
     "beep_control",
+    "config_api",
     "control_feedback",
+    "delete_unit",
     "device_pairing",
     "live_stream",
+    "live_stream_topics",
+    "metrics",
+    "programs",
+    "sleep_timer",
+    "system_info",
+    "timer_at",
     "unit_capabilities",
+    "unit_history",
+    "unit_scan",
     "v3_login",
+    "whoami",
 ];
 const KEEPALIVE: Duration = Duration::from_secs(15);
 
 pub type Body = UnsyncBoxBody<Bytes, Infallible>;
 pub type Reply = http::Response<Body>;
 
+/// What clients keep a copy of, and are told about when it changes.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Topic {
+    Units,
+    Programs,
+    Timers,
+    Devices,
+}
+
+const TOPICS: [&str; 4] = ["units", "programs", "timers", "devices"];
+
 pub struct App {
     pub door: RefCell<Door>,
-    pub units: RefCell<Vec<Known>>,
+    pub house: RefCell<House>,
+    pub programs: RefCell<Kept<Vec<Program>>>,
+    pub timers: RefCell<Kept<Vec<Timer>>>,
+    pub record: RefCell<Record>,
+    /// How often each topic has changed.
+    pub news: watch::Sender<[u64; 4]>,
+    pub scanning: Mutex<()>,
+    pub about: About,
     pub api_key: String,
 }
 
@@ -78,7 +114,7 @@ pub fn answer(status: u16, v: &impl serde::Serialize) -> Reply {
     )
 }
 
-fn reply(status: u16, kind: &'static str, body: Body) -> Reply {
+pub fn reply(status: u16, kind: &'static str, body: Body) -> Reply {
     let mut r = http::Response::new(body);
     *r.status_mut() = StatusCode::from_u16(status).expect("a status");
     let h = r.headers_mut();
@@ -102,7 +138,7 @@ pub fn detail(status: u16, text: impl Into<String>) -> Reply {
     answer(status, &json!({ "detail": text.into() }))
 }
 
-fn empty() -> Reply {
+pub fn empty() -> Reply {
     reply(204, "application/json", Full::default().boxed_unsync())
 }
 
@@ -151,16 +187,16 @@ enum Guard {
     Old,
 }
 
-type Out = Result<Reply, Reply>;
+pub type Out = Result<Reply, Reply>;
 
 impl Request {
-    fn header(&self, name: &str) -> Option<&str> {
+    pub fn header(&self, name: &str) -> Option<&str> {
         self.headers.get(name)?.to_str().ok()
     }
 
     /// Who is really asking: the one the proxy on this machine names, if one
     /// passed it on.
-    fn client(&self) -> IpAddr {
+    pub fn client(&self) -> IpAddr {
         let named = self
             .header("x-forwarded-for")
             .and_then(|x| x.rsplit(',').next()?.trim().parse().ok());
@@ -169,7 +205,7 @@ impl Request {
             .unwrap_or(self.from.peer)
     }
 
-    fn json<T: DeserializeOwned>(&self) -> Result<T, Reply> {
+    pub fn json<T: DeserializeOwned>(&self) -> Result<T, Reply> {
         serde_json::from_slice(&self.body).map_err(|e| detail(422, format!("invalid request: {e}")))
     }
 }
@@ -232,32 +268,53 @@ impl App {
             ("DELETE", ["api", "auth", "devices", id]) => self
                 .guard(r, Guard::Admin, now)
                 .and_then(|_| self.revoke(id)),
-            ("GET", ["api", "auth", "whoami"]) => self
-                .guard(r, Guard::Device, now)
-                .map(|who| self.whoami(&who)),
-
-            ("GET", ["api", "units"]) => self.guard(r, Guard::Device, now).map(|_| self.list()),
-            ("GET", ["api", "units", "state"]) => {
-                self.guard(r, Guard::Device, now)?;
-                Ok(self.states().await)
-            }
-            ("GET", ["api", "units", "stream"]) => {
-                self.guard(r, Guard::Device, now).map(|_| self.stream())
-            }
-            ("GET", ["api", "units", id, "state"]) => {
-                self.guard(r, Guard::Device, now)?;
-                self.state(id).await
-            }
-            ("GET", ["api", "units", id, "capabilities"]) => {
-                self.guard(r, Guard::Device, now)?;
-                self.capabilities(id).await
-            }
-            ("POST", ["api", "units", id, "control"]) => {
-                self.guard(r, Guard::Device, now)?;
-                self.control(r, id).await
+            ("GET", ["metrics"]) => self.guard(r, Guard::Key, now).map(|_| self.metrics()),
+            // Everything else is for paired devices.
+            (_, ["api", inside @ ..]) => {
+                let who = self.guard(r, Guard::Device, now)?;
+                self.inside(r, m, inside, &who).await
             }
             _ => Err(detail(404, "Not Found")),
         }
+    }
+
+    async fn inside(self: &Rc<Self>, r: &Request, m: &str, parts: &[&str], who: &str) -> Out {
+        match (m, parts) {
+            ("GET", ["auth", "whoami"]) => Ok(self.whoami(who)),
+            ("GET", ["config"]) => Ok(self.config()),
+            ("GET", ["system"]) => Ok(self.system(r)),
+
+            ("GET", ["units"]) => Ok(self.list()),
+            ("POST", ["units"]) => self.add(r).await,
+            ("GET", ["units", "state"]) => Ok(self.states().await),
+            ("GET", ["units", "stream"]) => Ok(self.stream(who)),
+            ("GET", ["units", "scan"]) => self.scan(r).await,
+            ("PATCH", ["units", id]) => self.rename(r, id),
+            ("DELETE", ["units", id]) => self.forget(id),
+            ("GET", ["units", id, "state"]) => self.state(id).await,
+            ("GET", ["units", id, "capabilities"]) => self.capabilities(id).await,
+            ("GET", ["units", id, "history"]) => self.past(id),
+            ("POST", ["units", id, "control"]) => self.control(r, id).await,
+
+            ("GET", ["programs"]) => Ok(answer(200, &**self.programs.borrow())),
+            ("POST", ["programs"]) => self.new_program(r),
+            ("GET", ["programs", "status"]) => Ok(self.programs_status()),
+            ("GET", ["programs", id]) => self.program(id).map(|p| answer(200, &p)),
+            ("PUT", ["programs", id]) => self.change_program(r, id),
+            ("DELETE", ["programs", id]) => self.delete_program(id),
+            ("POST", ["programs", id, "apply"]) => self.apply_program(id).await,
+
+            ("GET", ["timers"]) => self.list_timers(r),
+            ("POST", ["timers"]) => self.new_timer(r),
+            ("GET", ["timers", "status"]) => Ok(self.timers_status()),
+            ("DELETE", ["timers", id]) => self.cancel_timer(id),
+            _ => Err(detail(404, "Not Found")),
+        }
+    }
+
+    /// Something clients keep a copy of has changed.
+    pub fn tell(&self, about: Topic) {
+        self.news.send_modify(|n| n[about as usize] += 1);
     }
 
     /// Let the caller in, or the answer that does not. Who it is, for a
@@ -353,25 +410,30 @@ impl App {
             .map_err(|v| answer(401, &v))
     }
 
+    /// The versions of logins that open anything, today.
+    pub fn logins(&self, now: u64) -> &'static [u8] {
+        match self.door.borrow().legacy(now) {
+            Legacy::Allow => &[1, 2, 3],
+            _ => &[3],
+        }
+    }
+
     fn version(&self, now: u64) -> Reply {
         let door = self.door.borrow();
         let legacy = door.legacy(now);
-        let (all, least): (&[u8], u8) = if legacy == Legacy::Allow {
-            (&[1, 2, 3], 1)
-        } else {
-            (&[3], 3)
-        };
+        let all = self.logins(now);
         answer(
             200,
             &json!({
                 "name": "Breeze Core",
                 "version": VERSION,
+                "commit": crate::report::commit(),
                 "features": FEATURES,
                 "auth_versions": all,
-                "min_auth_version": least,
+                "min_auth_version": all[0],
                 "legacy_logins": legacy.name(),
                 "identity": hex(&door.identity.public().id()),
-                "units": self.units.borrow().len(),
+                "units": self.house.borrow().units.len(),
             }),
         )
     }
@@ -435,7 +497,10 @@ impl App {
             .approve(&code, now)
             .map_err(unwritten)?
         {
-            Some((id, label)) => Ok(answer(200, &json!({"token_id": id, "label": label}))),
+            Some((id, label)) => {
+                self.tell(Topic::Devices);
+                Ok(answer(200, &json!({"token_id": id, "label": label})))
+            }
             // Wrong, expired or used: not said which.
             None => Err(detail(404, "no pending enrolment matches that code")),
         }
@@ -475,6 +540,7 @@ impl App {
             .upgrade(old, &public, now)
             .map_err(unwritten)?
             .ok_or_else(|| detail(422, "not a v3 identity"))?;
+        self.tell(Topic::Devices);
         Ok(answer(
             200,
             &json!({"id": id, "server": STANDARD.encode(door.identity.public().as_bytes())}),
@@ -493,10 +559,12 @@ impl App {
     }
 
     fn revoke(&self, id: &str) -> Out {
-        match self.door.borrow_mut().revoke(id).map_err(unwritten)? {
-            true => Ok(empty()),
-            false => Err(detail(404, "no such device")),
+        let known = self.door.borrow_mut().revoke(id).map_err(unwritten)?;
+        if !known {
+            return Err(detail(404, "no such device"));
         }
+        self.tell(Topic::Devices);
+        Ok(empty())
     }
 
     fn whoami(&self, id: &str) -> Reply {
@@ -520,33 +588,23 @@ impl App {
     // ---- units -------------------------------------------------------------------
 
     fn list(&self) -> Reply {
-        let units = self.units.borrow();
-        answer(
-            200,
-            &units
-                .iter()
-                .map(|k| json!({"id": k.unit.id.to_string(), "name": k.unit.name, "ip": k.unit.ip}))
-                .collect::<Vec<_>>(),
-        )
+        let house = self.house.borrow();
+        let one =
+            |u: &crate::keep::Unit| json!({"id": u.id.to_string(), "name": u.name, "ip": u.ip});
+        answer(200, &house.units.iter().map(one).collect::<Vec<_>>())
     }
 
     /// A unit by its id as it came in the path, and what runs it.
     fn unit(&self, id: &str) -> Result<(crate::keep::Unit, Option<breeze_unit::run::Unit>), Reply> {
-        let units = self.units.borrow();
-        let k = units
-            .iter()
-            .find(|k| k.unit.id.to_string() == id)
+        let house = self.house.borrow();
+        let unit = house
+            .find(id)
             .ok_or_else(|| detail(404, format!("Unknown unit '{id}'")))?;
-        Ok((k.unit.clone(), k.live.clone()))
+        Ok((unit.clone(), house.live(unit.id)))
     }
 
     async fn states(&self) -> Reply {
-        let all: Vec<_> = self
-            .units
-            .borrow()
-            .iter()
-            .map(|k| (k.unit.clone(), k.live.clone()))
-            .collect();
+        let all = self.house.borrow().all();
         let (mut states, mut errors) = (Vec::new(), Vec::new());
         for (unit, live) in &all {
             let look = match live {
@@ -559,6 +617,16 @@ impl App {
             }
         }
         answer(200, &json!({"states": states, "errors": errors}))
+    }
+
+    fn past(&self, id: &str) -> Out {
+        let (unit, _) = self.unit(id)?;
+        let history = self.house.borrow().history(unit.id);
+        let samples = history.map(|h| h.borrow().view()).unwrap_or_default();
+        Ok(answer(
+            200,
+            &json!({"id": unit.id.to_string(), "samples": samples}),
+        ))
     }
 
     async fn state(&self, id: &str) -> Out {
@@ -596,55 +664,90 @@ impl App {
 
     /// Every unit now, and then whatever changes, for as long as somebody
     /// listens. While they do, the units are read more often.
-    fn stream(&self) -> Reply {
-        // A listener this far behind is stuck; its connection ends, and it
-        // comes back to a fresh start.
+    fn stream(self: &Rc<Self>, who: &str) -> Reply {
         let (tx, rx) = mpsc::channel::<Bytes>(64);
-        for k in self.units.borrow().iter() {
-            let (unit, live, tx) = (k.unit.clone(), k.live.clone(), tx.clone());
-            tokio::task::spawn_local(async move {
-                let event = |s| -> Bytes {
-                    let v = match unit.look(s) {
-                        Ok(v) => serde_json::to_string(&v),
-                        Err(e) => serde_json::to_string(&e),
-                    };
-                    format!("event: state\ndata: {}\n\n", v.expect("our own types")).into()
-                };
-                let Some(live) = live else {
-                    let v = serde_json::to_string(&unit.away(NO_KEY)).expect("our own types");
-                    let _ = tx.try_send(format!("event: state\ndata: {v}\n\n").into());
-                    return;
-                };
-                let _looking = live.watching();
-                let mut news = live.follow();
-                let mut now = *news.borrow_and_update();
-                loop {
-                    if (now.state.is_some() || now.trouble.is_some())
-                        && tx.try_send(event(now)).is_err()
-                    {
-                        return;
-                    }
-                    tokio::select! {
-                        r = news.changed() => if r.is_err() { return },
-                        () = tx.closed() => return,
-                    }
-                    now = *news.borrow_and_update();
-                }
-            });
-        }
-        tokio::task::spawn_local(async move {
-            // Also how a listener that went away without a word is found.
-            loop {
-                tokio::select! {
-                    () = tokio::time::sleep(KEEPALIVE) => if tx.try_send(Bytes::from_static(b": keepalive\n\n")).is_err() { return },
-                    () = tx.closed() => return,
-                }
-            }
-        });
+        let (app, who) = (self.clone(), who.to_string());
+        tokio::task::spawn_local(async move { app.feed(&who, tx).await });
         let mut r = reply(200, "text/event-stream", Events(rx).boxed_unsync());
         r.headers_mut()
             .insert("x-accel-buffering", HeaderValue::from_static("no"));
         r
+    }
+
+    /// Ends when the listener is gone, is no longer welcome, or is so far
+    /// behind that it must be stuck: then it comes back to a fresh start.
+    async fn feed(&self, who: &str, tx: mpsc::Sender<Bytes>) {
+        let mut news = self.news.subscribe();
+        loop {
+            let seen = *news.borrow_and_update();
+            let mut units = JoinSet::new();
+            for (unit, live) in self.house.borrow().all() {
+                units.spawn_local(follow(unit, live, tx.clone()));
+            }
+            // Until there are other units, or other names for them.
+            let mut now = seen;
+            while now[Topic::Units as usize] == seen[Topic::Units as usize] {
+                let before = now;
+                tokio::select! {
+                    // Also how a listener that left without a word is found.
+                    () = tokio::time::sleep(KEEPALIVE) => {
+                        if tx.try_send(Bytes::from_static(b": keepalive\n\n")).is_err() {
+                            return;
+                        }
+                    }
+                    () = tx.closed() => return,
+                    Some(done) = units.join_next() => {
+                        if !matches!(done, Ok(true)) {
+                            return;
+                        }
+                    }
+                    r = news.changed() => {
+                        if r.is_err() || !self.door.borrow().knows(who) {
+                            return;
+                        }
+                        now = *news.borrow_and_update();
+                    }
+                }
+                // Not what is new, only that something is: whoever keeps a
+                // copy asks for it again.
+                for (i, topic) in TOPICS.iter().enumerate() {
+                    let text = format!("event: changed\ndata: \"{topic}\"\n\n");
+                    if now[i] != before[i] && tx.try_send(text.into()).is_err() {
+                        return;
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// Tell a listener all about one unit. `false` if it stopped listening.
+async fn follow(
+    unit: crate::keep::Unit,
+    live: Option<breeze_unit::run::Unit>,
+    tx: mpsc::Sender<Bytes>,
+) -> bool {
+    let event = |look: Result<_, _>| -> Bytes {
+        let v = match look {
+            Ok(v) => serde_json::to_string(&v),
+            Err(e) => serde_json::to_string(&e),
+        };
+        format!("event: state\ndata: {}\n\n", v.expect("our own types")).into()
+    };
+    let Some(live) = live else {
+        return tx.try_send(event(Err(unit.away(NO_KEY)))).is_ok();
+    };
+    let _looking = live.watching();
+    let mut news = live.follow();
+    loop {
+        let now = *news.borrow_and_update();
+        let known = now.state.is_some() || now.trouble.is_some();
+        if known && tx.try_send(event(unit.look(now))).is_err() {
+            return false;
+        }
+        if news.changed().await.is_err() {
+            return true;
+        }
     }
 }
 
@@ -665,7 +768,7 @@ impl http_body::Body for Events {
     }
 }
 
-fn unwritten(e: std::io::Error) -> Reply {
+pub fn unwritten(e: std::io::Error) -> Reply {
     eprintln!("breeze-core: cannot save: {e}");
     detail(500, "the server could not save that")
 }

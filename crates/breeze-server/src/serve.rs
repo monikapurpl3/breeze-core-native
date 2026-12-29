@@ -1,7 +1,10 @@
 //! Listening: TLS and plain HTTP on the one port, told apart by the first
 //! byte, so that nothing in front of 4.x has to change for v5.
 
+use std::cell::RefCell;
+use std::collections::HashMap;
 use std::io;
+use std::net::IpAddr;
 use std::rc::Rc;
 use std::sync::Arc;
 use std::time::Duration;
@@ -24,6 +27,11 @@ const MAX_BODY: usize = 64 * 1024;
 /// For the first byte, the TLS handshake, and a request's headers.
 const PATIENCE: Duration = Duration::from_secs(10);
 const MAX_CONNECTIONS: usize = 512;
+/// From one address, so that no single one can take them all. A proxy on this
+/// machine speaks for everybody, and is not counted.
+const MAX_FROM_ONE: usize = 64;
+/// How often a quiet HTTP/2 connection is asked whether it is still there.
+const PING: Duration = Duration::from_secs(60);
 
 /// Everything runs on this one thread, so nothing needs to be `Send`.
 #[derive(Clone)]
@@ -42,6 +50,7 @@ pub async fn run(
 ) -> io::Result<()> {
     let tls = TlsAcceptor::from(tls);
     let room = Arc::new(Semaphore::new(MAX_CONNECTIONS));
+    let from_one = Rc::new(RefCell::new(HashMap::<IpAddr, usize>::new()));
     loop {
         let permit = room.clone().acquire_owned().await.expect("never closed");
         let (stream, peer) = match listener.accept().await {
@@ -53,9 +62,12 @@ pub async fn run(
                 continue;
             }
         };
+        let Some(place) = Place::take(&from_one, peer.ip().to_canonical()) else {
+            continue;
+        };
         let (tls, app) = (tls.clone(), app.clone());
         tokio::task::spawn_local(async move {
-            let _permit = permit;
+            let _here = (permit, place);
             let _ = stream.set_nodelay(true);
             let from = |tls| From {
                 peer: peer.ip().to_canonical(),
@@ -72,6 +84,33 @@ pub async fn run(
                 _ => {}
             }
         });
+    }
+}
+
+/// One of an address's connections, for as long as it lasts.
+struct Place(Rc<RefCell<HashMap<IpAddr, usize>>>, IpAddr);
+
+impl Place {
+    fn take(all: &Rc<RefCell<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Place> {
+        let mut map = all.borrow_mut();
+        let n = map.entry(ip).or_default();
+        if *n >= MAX_FROM_ONE && !ip.is_loopback() {
+            return None;
+        }
+        *n += 1;
+        Some(Place(all.clone(), ip))
+    }
+}
+
+impl Drop for Place {
+    fn drop(&mut self) {
+        let mut map = self.0.borrow_mut();
+        if let Some(n) = map.get_mut(&self.1) {
+            *n -= 1;
+            if *n == 0 {
+                map.remove(&self.1);
+            }
+        }
     }
 }
 
@@ -110,6 +149,33 @@ async fn talk(stream: impl AsyncRead + AsyncWrite + Unpin + 'static, app: Rc<App
         .header_read_timeout(PATIENCE);
     b.http2()
         .timer(TokioTimer::new())
-        .max_concurrent_streams(100);
+        .max_concurrent_streams(100)
+        .keep_alive_interval(PING)
+        .keep_alive_timeout(PATIENCE);
     let _ = b.serve_connection(TokioIo::new(stream), service).await;
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn nobody_takes_every_place() {
+        let all = Rc::default();
+        let (a, b) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
+        let mut held: Vec<_> = (0..MAX_FROM_ONE)
+            .map(|_| Place::take(&all, a).unwrap())
+            .collect();
+        assert!(Place::take(&all, a).is_none());
+        assert!(Place::take(&all, b).is_some());
+        held.pop();
+        assert!(Place::take(&all, a).is_some());
+        drop(held);
+        assert!(all.borrow().is_empty());
+        let me = "127.0.0.1".parse().unwrap();
+        let many: Vec<_> = (0..MAX_CONNECTIONS)
+            .map(|_| Place::take(&all, me))
+            .collect();
+        assert!(many.iter().all(Option::is_some));
+    }
 }

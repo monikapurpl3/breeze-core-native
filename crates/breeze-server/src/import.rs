@@ -5,16 +5,19 @@ use std::{fs, io};
 
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
-use serde_json::Value;
 
+use crate::clock;
 use crate::keep::{OldDevice, Unit, midea};
+use crate::programs::Program;
+use crate::timers::{self, Timer};
+use crate::units::Control;
 
 pub struct Found {
     pub api_key: Option<String>,
     pub units: Vec<Unit>,
     pub old: Vec<OldDevice>,
-    pub programs: Vec<Value>,
-    pub timers: Vec<Value>,
+    pub programs: Vec<Program>,
+    pub timers: Vec<Timer>,
 }
 
 #[derive(Deserialize)]
@@ -46,6 +49,20 @@ struct Device4 {
     created_at: f64,
     expires_at: Option<f64>,
     last_used: Option<f64>,
+}
+
+#[derive(Deserialize)]
+struct Timer4 {
+    id: String,
+    #[serde(default)]
+    unit_ids: Vec<String>,
+    created_at: String,
+    fires_at: String,
+    settings: Control,
+    #[serde(default)]
+    label: String,
+    #[serde(default)]
+    kind: timers::Kind,
 }
 
 fn one() -> u8 {
@@ -116,6 +133,20 @@ pub fn from_4x(dir: &Path) -> io::Result<Option<Found>> {
         units,
         old,
         programs: list(dir, "programs.json")?,
-        timers: list(dir, "timers.json")?,
+        timers: list::<Timer4>(dir, "timers.json")?
+            .into_iter()
+            .map(|t| {
+                let at = |s: &str| clock::read(s).map_or(0, clock::moment);
+                Timer {
+                    id: t.id,
+                    kind: t.kind,
+                    unit_ids: t.unit_ids,
+                    label: t.label,
+                    created: at(&t.created_at),
+                    at: at(&t.fires_at),
+                    settings: t.settings,
+                }
+            })
+            .collect(),
     }))
 }

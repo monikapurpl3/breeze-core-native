@@ -1,11 +1,11 @@
-//! The household's units, and how they look to a client: the same names and
-//! shapes as in 4.x.
+//! How a unit looks to a client, and what a client can ask of it: the same
+//! names and shapes as in 4.x.
 
 use std::time::Duration;
 
 use breeze_unit::abilities::Abilities;
-use breeze_unit::link::{Timing, Trouble};
-use breeze_unit::run::{Config, Done, Snapshot, Unit};
+use breeze_unit::link::Trouble;
+use breeze_unit::run::{Done, Snapshot, Unit};
 use breeze_unit::state::{Change, Mode, Setting, State, Swing};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -15,41 +15,6 @@ use crate::keep;
 /// How long a request waits for a unit that has not said anything yet: the
 /// first seconds after a start.
 const FIRST: Duration = Duration::from_secs(4);
-
-pub struct Known {
-    pub unit: keep::Unit,
-    /// Running, if there is a token and key to run it with.
-    pub live: Option<Unit>,
-}
-
-impl Known {
-    pub fn start(unit: keep::Unit) -> Known {
-        let secret = |s: &Option<String>| -> Option<Vec<u8>> {
-            let s = s.as_deref()?;
-            (!s.is_empty() && s.is_ascii() && s.len().is_multiple_of(2)).then(|| {
-                (0..s.len())
-                    .step_by(2)
-                    .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
-                    .collect()
-            })?
-        };
-        let live = secret(&unit.token)
-            .filter(|t| t.len() == 64)
-            .zip(secret(&unit.key).and_then(|k| k.try_into().ok()))
-            .map(|(token, key)| {
-                Unit::start(
-                    Config {
-                        id: unit.id,
-                        at: (unit.ip, unit.port).into(),
-                        token,
-                        key,
-                    },
-                    Timing::default(),
-                )
-            });
-        Known { unit, live }
-    }
-}
 
 pub fn mode_name(m: u8) -> &'static str {
     match m {

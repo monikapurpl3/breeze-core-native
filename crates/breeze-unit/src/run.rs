@@ -103,6 +103,11 @@ impl Unit {
         }
     }
 
+    /// The same, without waiting: `None` while it is not known.
+    pub fn known_abilities(&self) -> Option<Arc<Abilities>> {
+        self.able.borrow().clone()
+    }
+
     /// Change something, and wait for the unit to have answered.
     pub async fn change(&self, change: Change) -> Result<Done, Trouble> {
         let (tx, rx) = oneshot::channel();

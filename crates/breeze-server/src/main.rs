@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use std::process::ExitCode;
 
 use breeze_server::door::Legacy;
+use breeze_server::log;
 use breeze_server::start::{Settings, run};
 
 const HELP: &str = "\
@@ -20,6 +21,10 @@ Settings, from the environment:
                        your own certificate and its key, PEM, instead of the server's
   BREEZE_LEGACY        what v1 and v2 logins may do: upgrade (themselves to v3, for 30
                        days; the default), allow (everything: not recommended), refuse
+  BREEZE_STATE_LOG     write every unit's state to this CSV file (on: states.csv in
+                       BREEZE_HOME)
+  BREEZE_STATE_LOG_INTERVAL
+                       how often: 90s, 5m (the default), 1h
 ";
 
 fn settings() -> Result<Settings, String> {
@@ -42,9 +47,19 @@ fn settings() -> Result<Settings, String> {
         (Err(_), Err(_)) => None,
         _ => return Err("BREEZE_CERT and BREEZE_CERT_KEY go together".into()),
     };
+    let home = PathBuf::from(get("BREEZE_HOME", "/var/lib/breeze-core"));
+    let every = get("BREEZE_STATE_LOG_INTERVAL", "5m");
+    let every = log::seconds(&every)
+        .filter(|s| *s >= log::LEAST)
+        .ok_or(format!(
+            "BREEZE_STATE_LOG_INTERVAL: {every:?} is not a time of at least {} s",
+            log::LEAST
+        ))?;
     Ok(Settings {
         at: std::net::SocketAddr::new(host, port),
-        home: get("BREEZE_HOME", "/var/lib/breeze-core").into(),
+        state_log: log::path(&get("BREEZE_STATE_LOG", ""), &home),
+        log_every: every,
+        home,
         from: get("BREEZE_FROM", "/etc/breeze-core").into(),
         // A word it does not know must not quietly become the default.
         legacy: Legacy::parse(&legacy).ok_or(format!(
