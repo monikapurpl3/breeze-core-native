@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/breeze-proto", "crates/breeze-device", "crates/breeze-store", "crates/breeze-auth", "crates/breeze-http", "crates/breeze-core", "crates/breeze-cloud", "crates/breeze-unit"]
+members = ["crates/breeze-proto", "crates/breeze-device", "crates/breeze-store", "crates/breeze-auth", "crates/breeze-http", "crates/breeze-core", "crates/breeze-cloud", "crates/breeze-unit", "crates/breeze-login"]
 resolver = "2"
 
 [workspace.package]
@@ -15,3 +15,8 @@ lto = true
 codegen-units = 1
 panic = "abort"
 strip = true
+
+# The cryptography at full speed in tests too: ML-DSA unoptimised is 50 times
+# slower, and hides nothing worth finding.
+[profile.dev.package."*"]
+opt-level = 2

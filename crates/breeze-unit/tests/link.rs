@@ -4,6 +4,7 @@
 //! 30 s of silence.
 
 use breeze_proto::{frame, lan, packet, security};
+use breeze_unit::abilities::Abilities;
 use breeze_unit::link::{Do, Event, Link, Ms, Timing, Trouble};
 use breeze_unit::state::{Change, Mode, State};
 use sha2::{Digest, Sha256};
@@ -35,6 +36,9 @@ struct Unit {
     refuses: bool,
     answers: bool,
     clamps: bool,
+    /// It has a second half of abilities to tell; it never tells any.
+    more: bool,
+    mute: bool,
     asked: Vec<(Ms, u8)>,
 }
 
@@ -57,6 +61,8 @@ impl Unit {
             refuses: false,
             answers: true,
             clamps: false,
+            more: false,
+            mute: false,
             asked: vec![],
         }
     }
@@ -124,10 +130,13 @@ impl Unit {
             self.fan = c[3];
             self.swing = c[7] & 0xF;
         }
-        let payload = if c[0] == 0xB5 {
-            vec![0xB5, c[2], 1, 2, 3]
-        } else {
-            self.report()
+        if c[0] == 0xB5 && self.mute {
+            return;
+        }
+        let payload = match (c[0], c[2]) {
+            (0xB5, 0) => vec![0xB5, 1, 0x12, 0x02, 1, 1, self.more.into(), 0],
+            (0xB5, _) => vec![0xB5, 1, 0x1A, 0x02, 1, 1, 0, 0],
+            _ => self.report(),
         };
         let f = frame::build(
             frame::DeviceType::AirConditioner,
@@ -458,23 +467,34 @@ fn a_wrong_key_is_told_apart_and_not_hammered() {
 
 #[test]
 fn what_a_unit_can_do_is_asked_when_there_is_time() {
-    let mut w = World::new();
-    w.link.capabilities(w.now);
-    w.go(10_000);
-    let got: Vec<_> = w
-        .log
-        .iter()
-        .filter(|(_, e)| matches!(e, Event::Capabilities(..)))
-        .collect();
-    assert_eq!(got.len(), 1);
-    assert_eq!(
-        got[0].1,
-        Event::Capabilities(vec![0xB5, 0, 1, 2, 3], vec![0xB5, 1, 1, 2, 3])
-    );
-    assert!(
-        matches!(w.log[0].1, Event::State(_)),
-        "the state comes first"
-    );
+    for (more, mute) in [(false, false), (true, false), (false, true)] {
+        let mut w = World::new();
+        w.unit.more = more;
+        w.unit.mute = mute;
+        w.link.wonder();
+        w.go(20_000);
+        let got: Vec<&Abilities> = w
+            .log
+            .iter()
+            .filter_map(|(_, e)| {
+                if let Event::Abilities(a) = e {
+                    Some(a)
+                } else {
+                    None
+                }
+            })
+            .collect();
+        assert_eq!(got.len(), 1);
+        assert_eq!((got[0].eco, got[0].turbo), (!mute, more));
+        assert!(
+            matches!(w.log[0].1, Event::State(_)),
+            "the state comes first"
+        );
+        assert_eq!(
+            w.connects, 1,
+            "one unanswered question is not a dead connection"
+        );
+    }
 }
 
 /// Whatever happens in whatever order, a change ends in exactly one of done

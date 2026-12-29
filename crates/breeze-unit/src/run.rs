@@ -1,6 +1,7 @@
 //! Runs a [`Link`] on a socket: one small task per unit, no thread, no lock.
 
 use std::net::SocketAddr;
+use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
 use tokio::io::{AsyncReadExt as _, AsyncWriteExt as _};
@@ -8,6 +9,7 @@ use tokio::net::TcpStream;
 use tokio::sync::{mpsc, oneshot, watch};
 use tokio::time::{sleep_until, timeout};
 
+use crate::abilities::Abilities;
 use crate::link::{Do, Event, Link, Ms, Ticket, Timing, Trouble};
 use crate::state::{Change, State};
 
@@ -44,6 +46,7 @@ enum Msg {
 pub struct Unit {
     tx: mpsc::UnboundedSender<Msg>,
     now: watch::Receiver<Snapshot>,
+    able: watch::Receiver<Option<Arc<Abilities>>>,
 }
 
 /// While this exists, the unit is read often: somebody is looking.
@@ -59,8 +62,9 @@ impl Unit {
     pub fn start(config: Config, timing: Timing) -> Unit {
         let (tx, rx) = mpsc::unbounded_channel();
         let (publish, now) = watch::channel(Snapshot::default());
-        tokio::spawn(run(config, timing, rx, publish));
-        Unit { tx, now }
+        let (tell, able) = watch::channel(None);
+        tokio::spawn(run(config, timing, rx, publish, tell));
+        Unit { tx, now, able }
     }
 
     pub fn now(&self) -> Snapshot {
@@ -70,6 +74,24 @@ impl Unit {
     /// To wait for the next change to [`Unit::now`].
     pub fn follow(&self) -> watch::Receiver<Snapshot> {
         self.now.clone()
+    }
+
+    /// What it can do: known a few seconds after it is first reached.
+    pub async fn abilities(&self) -> Result<Arc<Abilities>, Trouble> {
+        let mut able = self.able.clone();
+        let mut now = self.now.clone();
+        loop {
+            if let Some(a) = able.borrow_and_update().clone() {
+                return Ok(a);
+            }
+            if let Some(why) = now.borrow_and_update().trouble {
+                return Err(why);
+            }
+            tokio::select! {
+                r = able.changed() => r.map_err(|_| Trouble::Unreachable)?,
+                r = now.changed() => r.map_err(|_| Trouble::Unreachable)?,
+            }
+        }
     }
 
     /// Change something; the state the unit reported in answer.
@@ -92,10 +114,12 @@ async fn run(
     timing: Timing,
     mut rx: mpsc::UnboundedReceiver<Msg>,
     publish: watch::Sender<Snapshot>,
+    tell: watch::Sender<Option<Arc<Abilities>>>,
 ) {
     let start = Instant::now();
     let now = || start.elapsed().as_millis() as Ms;
     let mut link = Link::new(c.id, c.token, c.key, timing);
+    link.wonder();
     let mut stream: Option<TcpStream> = None;
     let mut waiting: Vec<(Ticket, Reply)> = Vec::new();
     let mut watchers = 0usize;
@@ -161,7 +185,8 @@ async fn run(
                 }
                 Event::Failed(t, why) => end(t, Err(why)),
                 Event::Lost(why) => publish.send_modify(|p| p.trouble = Some(why)),
-                Event::Found | Event::Capabilities(..) => {}
+                Event::Abilities(a) => drop(tell.send_replace(Some(Arc::new(a)))),
+                Event::Found => {}
             }
         }
         let Some(until) = until else { continue };

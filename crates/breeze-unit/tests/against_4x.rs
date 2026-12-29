@@ -234,3 +234,119 @@ fn damage_is_noticed_and_nothing_panics() {
         );
     }
 }
+
+#[test]
+fn abilities_are_the_same() {
+    use breeze_proto::ac::capabilities::Capabilities;
+    use breeze_unit::abilities::{self, Abilities};
+    let ids = [
+        0x0214u16, 0x0215, 0x0210, 0x0212, 0x021A, 0x0213, 0x0224, 0x021F, 0x0225, 0x0225, 0x0040,
+        0x0216, 0x7777, 0x1234,
+    ];
+    let r = &mut Rng(0xAB1E);
+    let mut one = || {
+        let n = r.next() % 9;
+        let mut p = vec![0xB5, n as u8];
+        for _ in 0..n {
+            let id = ids[r.next() as usize % ids.len()];
+            let len = if id == 0x0225 {
+                5 + r.next() % 3
+            } else {
+                r.next() % 3
+            } as usize;
+            p.extend_from_slice(&id.to_le_bytes());
+            p.push(len as u8);
+            (0..len).for_each(|_| {
+                p.push(if id == 0x0225 {
+                    30 + (r.next() % 34) as u8
+                } else {
+                    (r.next() % 17) as u8
+                })
+            });
+        }
+        (0..r.next() % 4).for_each(|_| p.push(r.next() as u8 % 2));
+        if r.next().is_multiple_of(8) {
+            p.truncate(r.next() as usize % (p.len() + 1));
+        }
+        p
+    };
+    for _ in 0..50_000 {
+        let (a, b) = (one(), one());
+        let mut old = Capabilities::parse(&a);
+        assert_eq!(abilities::more(&a), old.additional, "{a:?}");
+        old.merge(&Capabilities::parse(&b));
+        let new = Abilities::read(&a, &b);
+        assert_eq!(
+            (new.cool, new.heat, new.dry, new.auto),
+            (old.cool_mode, old.heat_mode, old.dry_mode, old.auto_mode),
+            "{a:?} {b:?}"
+        );
+        assert_eq!(
+            (new.swing_horizontal, new.swing_vertical),
+            (old.swing_horizontal, old.swing_vertical)
+        );
+        let fan = [
+            old.supports_fan_silent(),
+            old.supports_fan_low(),
+            old.supports_fan_medium(),
+            old.supports_fan_high(),
+            old.supports_fan_auto(),
+        ];
+        assert_eq!((new.fan, new.fan_any), (fan, old.fan_custom), "{a:?} {b:?}");
+        assert_eq!(
+            (new.eco, new.turbo, new.freeze_protection),
+            (old.eco, old.turbo(), old.freeze_protection),
+            "{a:?} {b:?}"
+        );
+        assert_eq!(
+            (new.display, new.humidity),
+            (old.display_control, old.humidity_manual_set),
+            "{a:?} {b:?}"
+        );
+        let range = (
+            f64::from(new.range_half.0) / 2.0,
+            f64::from(new.range_half.1) / 2.0,
+        );
+        assert_eq!(
+            range,
+            (old.min_temperature(), old.max_temperature()),
+            "{a:?} {b:?}"
+        );
+        assert_eq!(
+            new.unknown,
+            old.unknown_ids.iter().copied().collect::<Vec<_>>()
+        );
+    }
+}
+
+#[test]
+fn an_answer_to_the_greeting_means_the_same() {
+    use breeze_unit::find;
+    let p = include_bytes!("../../breeze-proto/tests/fixtures/discovery-reply-v3.bin");
+    let from = std::net::Ipv4Addr::new(10, 0, 0, 9);
+    let (new, old) = (
+        find::read(from, p).unwrap(),
+        breeze_proto::discover::parse(from, p).unwrap(),
+    );
+    assert_eq!((new.ip, new.port, new.id), (old.ip, old.port, old.id));
+    assert_eq!(
+        (new.ssid, new.kind, new.locked),
+        (old.ssid, old.device_type, true)
+    );
+    for i in 0..p.len() {
+        let mut bad = p.to_vec();
+        bad[i] ^= 0x55;
+        let _ = (find::read(from, &bad), find::read(from, &p[..i]));
+    }
+    let hosts = find::hosts("192.168.1.77/24").unwrap();
+    assert_eq!((hosts.len(), hosts[0].octets()), (254, [192, 168, 1, 1]));
+    for no in [
+        "8.8.8.0/24",
+        "10.0.0.0/8",
+        "10.0.0.1",
+        "x/24",
+        "10.0.0.0/33",
+    ] {
+        assert!(find::hosts(no).is_none(), "{no}");
+    }
+}

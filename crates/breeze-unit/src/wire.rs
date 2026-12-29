@@ -177,6 +177,20 @@ impl Default for Vendor {
     }
 }
 
+impl Vendor {
+    /// Decrypt a padded message where it lies.
+    pub fn open<'a>(&self, data: &'a mut [u8]) -> Option<&'a [u8]> {
+        if data.is_empty() || !data.len().is_multiple_of(16) {
+            return None;
+        }
+        for b in blocks(data) {
+            self.0.decrypt_block(b);
+        }
+        let pad = usize::from(*data.last()?);
+        (1..=16).contains(&pad).then(|| &data[..data.len() - pad])
+    }
+}
+
 /// An open session's cipher.
 pub struct Session(Aes256);
 

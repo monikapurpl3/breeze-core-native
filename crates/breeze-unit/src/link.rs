@@ -9,6 +9,7 @@
 
 use std::collections::VecDeque;
 
+use crate::abilities::{self, Abilities};
 use crate::state::{Change, State};
 use crate::wire::{self, Ask, Fault, Session, Vendor};
 
@@ -82,8 +83,8 @@ pub enum Event {
     /// The unit stopped answering, or answers again.
     Lost(Trouble),
     Found,
-    /// The two halves of what the unit supports, as it sent them.
-    Capabilities(Vec<u8>, Vec<u8>),
+    /// What the unit can do.
+    Abilities(Abilities),
 }
 
 /// Numbers changes in the order they were asked for.
@@ -160,8 +161,9 @@ pub struct Link {
     tries: u8,
     retry: Ms,
     lost: Option<Trouble>,
-    want_capabilities: bool,
-    capabilities: Option<Vec<u8>>,
+    wonder: bool,
+    /// The first half of what it can do, while the second is asked for.
+    first: Option<Vec<u8>>,
     rx: Vec<u8>,
     tx: [u8; wire::REQUEST_LEN],
     events: VecDeque<Event>,
@@ -199,8 +201,8 @@ impl Link {
             tries: 0,
             retry: timing.retry,
             lost: None,
-            want_capabilities: false,
-            capabilities: None,
+            wonder: false,
+            first: None,
             rx: Vec::with_capacity(512),
             tx: [0; wire::REQUEST_LEN],
             events: VecDeque::new(),
@@ -254,9 +256,9 @@ impl Link {
         self.hurry(now);
     }
 
-    pub fn capabilities(&mut self, now: Ms) {
-        self.want_capabilities = true;
-        self.hurry(now);
+    /// Find out what it can do, when there is nothing more urgent.
+    pub fn wonder(&mut self) {
+        self.wonder = true;
     }
 
     /// Somebody is waiting: do not sit out a long pause between attempts.
@@ -328,7 +330,7 @@ impl Link {
                                 Some(s) => self.told(s, now),
                                 None if kind == 0xB5 => {
                                     let v = payload.to_vec();
-                                    self.capability(v, now);
+                                    self.able(v, now);
                                 }
                                 // Something unasked for, which some firmware sends.
                                 None => {}
@@ -385,20 +387,32 @@ impl Link {
         self.now = false;
     }
 
-    fn capability(&mut self, payload: Vec<u8>, now: Ms) {
-        match self.flight {
-            Some(f) if f.ask == Ask::Capabilities => {
+    /// An answer to what the unit can do. Not every unit has a second one to
+    /// give, and asking it anyway would look like a dead connection.
+    fn able(&mut self, payload: Vec<u8>, now: Ms) {
+        let Some(f) = self.flight else { return };
+        match f.ask {
+            Ask::Capabilities => {
+                let more = abilities::more(&payload);
                 self.answered(f, now);
-                self.capabilities = Some(payload);
+                self.first = Some(payload);
+                if !more {
+                    self.know(&[]);
+                }
             }
-            Some(f) if f.ask == Ask::MoreCapabilities => {
+            Ask::MoreCapabilities => {
                 self.answered(f, now);
-                self.want_capabilities = false;
-                let first = self.capabilities.take().unwrap_or_default();
-                self.events.push_back(Event::Capabilities(first, payload));
+                self.know(&payload);
             }
             _ => {}
         }
+    }
+
+    fn know(&mut self, second: &[u8]) {
+        self.wonder = false;
+        let first = self.first.take().unwrap_or_default();
+        self.events
+            .push_back(Event::Abilities(Abilities::read(&first, second)));
     }
 
     fn answered(&mut self, f: Flight, now: Ms) {
@@ -494,6 +508,14 @@ impl Link {
                 Phase::Settling { .. } => self.phase = Phase::Open,
                 Phase::Open => match self.flight {
                     Some(f) if now < f.due => return Do::Wait(f.due),
+                    // Not answering this one question is no reason to hang up.
+                    Some(f)
+                        if f.sends >= 2
+                            && matches!(f.ask, Ask::Capabilities | Ask::MoreCapabilities) =>
+                    {
+                        self.answered(f, now);
+                        self.know(&[]);
+                    }
                     Some(f) if f.sends >= self.timing.sends => self.fail(Trouble::Unreachable, now),
                     Some(mut f) => {
                         f.sends += 1;
@@ -558,9 +580,9 @@ impl Link {
         if due <= now {
             return flight(Ask::Read, Wish::default());
         }
-        if self.want_capabilities {
+        if self.wonder {
             return flight(
-                if self.capabilities.is_none() {
+                if self.first.is_none() {
                     Ask::Capabilities
                 } else {
                     Ask::MoreCapabilities
