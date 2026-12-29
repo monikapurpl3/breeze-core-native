@@ -1,3 +1,5 @@
 {
- "appStranger": "The server no longer lets this phone in. Pair it again."
+ "appStranger": "The server no longer lets this phone in. Pair it again.",
+ "appKeyHelper": "On the server, breeze-core api-key shows it.",
+ "appApproveHow": "On the server, run {command}. Or on a device that is already in: Settings, then “Let a device in”."
 }

@@ -565,6 +565,14 @@ impl Core {
 
     fn unlock(&mut self, s: Secrets) {
         let old = matches!(s, Secrets::From2x(_));
+        // Once: from then on they are ours.
+        if let Secrets::From2x(m) = &s
+            && !self.dir.join("likes.json").exists()
+        {
+            self.likes = Likes::from_2x(m);
+            keep::write(&self.dir, "likes.json", &self.likes);
+            self.seen = keep::seen_in_2x(m);
+        }
         let was = self.servers.active.clone();
         self.servers = Servers::read(s);
         self.unlocked = true;

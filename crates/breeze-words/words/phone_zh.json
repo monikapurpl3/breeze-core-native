@@ -1,3 +1,5 @@
 {
- "appStranger": "服务器不再允许此手机访问，请重新配对。"
+ "appStranger": "服务器不再允许此手机访问，请重新配对。",
+ "appKeyHelper": "在服务器上运行 breeze-core api-key 即可查看。",
+ "appApproveHow": "在服务器上运行 {command}。或者在已配对的设备上：设置，然后“批准设备”。"
 }

@@ -1,3 +1,5 @@
 {
- "appStranger": "Strežnik tega telefona ne spusti več noter. Znova ga seznani."
+ "appStranger": "Strežnik tega telefona ne spusti več noter. Znova ga seznani.",
+ "appKeyHelper": "Na strežniku ga pokaže breeze-core api-key.",
+ "appApproveHow": "Na strežniku zaženi {command}. Ali na napravi, ki je že seznanjena: Nastavitve, nato »Spusti napravo noter«."
 }

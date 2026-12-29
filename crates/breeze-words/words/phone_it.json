@@ -1,3 +1,5 @@
 {
- "appStranger": "Il server non lascia più entrare questo telefono. Abbinalo di nuovo."
+ "appStranger": "Il server non lascia più entrare questo telefono. Abbinalo di nuovo.",
+ "appKeyHelper": "Sul server, breeze-core api-key la mostra.",
+ "appApproveHow": "Sul server, esegui {command}. Oppure su un dispositivo già abbinato: Impostazioni, poi «Fai entrare un dispositivo»."
 }

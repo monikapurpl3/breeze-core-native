@@ -1,3 +1,5 @@
 {
- "appStranger": "Poslužitelj više ne pušta ovaj mobitel. Upari ga ponovno."
+ "appStranger": "Poslužitelj više ne pušta ovaj mobitel. Upari ga ponovno.",
+ "appKeyHelper": "Na poslužitelju ga prikazuje breeze-core api-key.",
+ "appApproveHow": "Na poslužitelju pokreni {command}. Ili na uređaju koji je već uparen: Postavke, pa „Pusti uređaj”."
 }

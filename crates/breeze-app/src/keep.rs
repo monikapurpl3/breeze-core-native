@@ -22,7 +22,7 @@ pub enum Theme {
 }
 
 /// How its owner likes the app.
-#[derive(Debug, Clone, PartialEq, Default, Serialize, Deserialize)]
+#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(default)]
 pub struct Likes {
     pub theme: Theme,
@@ -31,13 +31,87 @@ pub struct Likes {
     pub fahrenheit: bool,
     /// Whether units chirp when they are told something.
     pub beep: bool,
+    /// Whether the phone is felt when something is done.
+    pub haptics: bool,
+    /// A language of its own; `None` is the phone's.
+    pub language: Option<String>,
+    /// A colour of its own, `0xRRGGBB`; `None` is the wallpaper's.
+    pub colour: Option<u32>,
+    /// How a palette is made of that colour, by Material's names for it.
+    pub palette: String,
+    /// Whether each unit says its address, and how long it took to answer.
+    pub addresses: bool,
+    pub latency: bool,
+    /// What else the cat knows, and whether it still says what it always did.
+    pub cat_facts: Vec<String>,
+    pub usual_cat_facts: bool,
+}
+
+impl Default for Likes {
+    fn default() -> Likes {
+        Likes {
+            theme: Theme::System,
+            black: false,
+            fahrenheit: false,
+            beep: false,
+            haptics: true,
+            language: None,
+            colour: None,
+            palette: "tonalSpot".into(),
+            addresses: false,
+            latency: false,
+            cat_facts: vec![],
+            usual_cat_facts: true,
+        }
+    }
+}
+
+/// Before a list, in the settings of 2.x: how Flutter told one from a text.
+const LIST: &str = "VGhpcyBpcyB0aGUgcHJlZml4IGZvciBhIGxpc3Qu!";
+
+impl Likes {
+    /// What was set in Breeze 2.x, all of it as texts.
+    pub(crate) fn from_2x(m: &HashMap<String, String>) -> Likes {
+        let get = |k: &str| m.get(&format!("flutter.{k}")).map(|v| &v[..]);
+        let yes = |k: &str, unset: bool| get(k).map_or(unset, |v| v == "true");
+        let own = get("internal_colour_source") == Some("custom");
+        let colour = get("internal_seed").and_then(|v| v.parse::<i64>().ok());
+        let usual = Likes::default();
+        Likes {
+            theme: match get("pref_theme_mode") {
+                Some("light") => Theme::Light,
+                Some("dark") => Theme::Dark,
+                _ => Theme::System,
+            },
+            black: yes("pref_pure_black", false),
+            fahrenheit: get("pref_temp_unit") == Some("F"),
+            beep: yes("pref_beep", false),
+            haptics: yes("internal_haptics", true),
+            language: get("pref_language").map(Into::into),
+            // Where none was picked, it was the teal the app always had.
+            colour: own.then(|| (colour.unwrap_or(0x4F_D1C5) & 0xFF_FFFF) as u32),
+            palette: get("internal_variant").map_or(usual.palette, Into::into),
+            addresses: yes("internal_show_ip", false),
+            latency: yes("internal_show_latency", false),
+            cat_facts: get("internal_cat_facts")
+                .and_then(|v| serde_json::from_str(v.strip_prefix(LIST)?).ok())
+                .unwrap_or_default(),
+            usual_cat_facts: yes("internal_cat_builtin", true),
+        }
+    }
+}
+
+/// The unit that was looked at last in Breeze 2.x.
+pub(crate) fn seen_in_2x(m: &HashMap<String, String>) -> Option<String> {
+    m.get("flutter.pref_last_unit_id").cloned()
 }
 
 /// What the phone has kept for us, when the app starts.
 pub enum Secrets {
     /// What [`crate::Shell::keep`] was last given.
     Kept(Vec<u8>),
-    /// What Breeze 2.x kept: its names and values.
+    /// What Breeze 2.x kept: its names and values, the logins (`p_<id>_url`)
+    /// and the settings (`flutter.pref_beep`).
     From2x(HashMap<String, String>),
     Nothing,
 }
@@ -139,8 +213,11 @@ impl Servers {
             let get = |i: usize| m.get(names[i]).filter(|v| !v.is_empty()).cloned();
             let (url, api_key) = (get(0)?, get(1)?);
             let label = get(2).unwrap_or_else(|| "Breeze".into());
+            // As Dart wrote it: with - and _, and without the = at the end.
             let seed = get(3).and_then(|s| {
-                let b = base64::engine::general_purpose::STANDARD.decode(s).ok()?;
+                let b = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(s.trim_end_matches('='))
+                    .ok()?;
                 (b.len() == 32).then(|| breeze_login::hex(&b))
             });
             let mut urls = vec![url];
@@ -236,7 +313,8 @@ mod tests {
 
     #[test]
     fn what_2x_kept_comes_along() {
-        let seed = "BQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQUFBQU=";
+        // As Dart writes it, which is not the usual base64.
+        let seed = "-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_v7-_s";
         let s = Servers::from_2x(&map(&[
             ("profile_index", r#"["default","x1","x2"]"#),
             ("active_profile", "x1"),
@@ -264,10 +342,41 @@ mod tests {
             ["http://10.0.0.2:8420", "https://far.example.org"]
         );
         assert!(
-            matches!(a.login.old(), Some(Old::Key { id, seed }) if id == "id" && seed == [5; 32])
+            matches!(a.login.old(), Some(Old::Key { id, seed }) if id == "id" && seed == [0xFB; 32])
         );
         assert_eq!(s.all[0].name, "ac.example.org");
         assert!(matches!(s.all[0].login.old(), Some(Old::Token(t)) if t == "t"));
+    }
+
+    #[test]
+    fn and_so_does_what_was_set() {
+        let l = Likes::from_2x(&map(&[
+            ("flutter.pref_theme_mode", "dark"),
+            ("flutter.pref_temp_unit", "F"),
+            ("flutter.pref_pure_black", "true"),
+            ("flutter.pref_language", "hr"),
+            ("flutter.internal_haptics", "false"),
+            ("flutter.internal_colour_source", "custom"),
+            ("flutter.internal_seed", "4283421125"),
+            ("flutter.internal_variant", "vibrant"),
+            (
+                "flutter.internal_cat_facts",
+                &format!(r#"{LIST}["Cats, \"mostly\", sleep."]"#),
+            ),
+        ]));
+        let want = Likes {
+            theme: Theme::Dark,
+            black: true,
+            fahrenheit: true,
+            haptics: false,
+            language: Some("hr".into()),
+            colour: Some(0x4F_D1C5),
+            palette: "vibrant".into(),
+            cat_facts: vec![r#"Cats, "mostly", sleep."#.into()],
+            ..Likes::default()
+        };
+        assert_eq!(l, want);
+        assert_eq!(Likes::from_2x(&map(&[])), Likes::default());
     }
 
     #[test]
