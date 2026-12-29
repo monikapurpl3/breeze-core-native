@@ -27,5 +27,6 @@
  "appWallpaper": "Ozadje",
  "appLatencyHint": "Kako dolgo strežnik odgovarja, merjeno vsakih 15 sekund",
  "appResetBody": "Barve, prikaz, vibriranje in dejstva o mačkah se vrnejo na začetne. Strežniki in prijave ostanejo.",
- "appApproveOld": "Na strežniku zaženi {command}."
+ "appApproveOld": "Na strežniku zaženi {command}.",
+ "appTime": "Čas"
 }

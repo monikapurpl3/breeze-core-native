@@ -27,5 +27,6 @@
  "appWallpaper": "Sfondo",
  "appLatencyHint": "Quanto impiega il server a rispondere, misurato ogni 15 secondi",
  "appResetBody": "Colori, schermo, vibrazione e curiosità sui gatti tornano come all’inizio. Server e accessi restano.",
- "appApproveOld": "Sul server, esegui {command}."
+ "appApproveOld": "Sul server, esegui {command}.",
+ "appTime": "Ora"
 }

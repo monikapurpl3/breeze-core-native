@@ -27,5 +27,6 @@
  "appWallpaper": "壁纸",
  "appLatencyHint": "服务器的响应时间，每 15 秒测量一次",
  "appResetBody": "颜色、显示、振动和猫咪趣闻将恢复为初始状态。服务器和登录信息保留。",
- "appApproveOld": "在服务器上运行 {command}。"
+ "appApproveOld": "在服务器上运行 {command}。",
+ "appTime": "时间"
 }

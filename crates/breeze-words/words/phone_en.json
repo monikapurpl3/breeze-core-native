@@ -27,5 +27,6 @@
  "appWallpaper": "Wallpaper",
  "appLatencyHint": "How long the server takes to answer, measured every 15 seconds",
  "appResetBody": "Colours, display, vibration and cat facts go back to how the app ships. Servers and logins stay.",
- "appApproveOld": "On the server, run {command}."
+ "appApproveOld": "On the server, run {command}.",
+ "appTime": "Time"
 }

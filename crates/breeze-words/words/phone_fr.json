@@ -27,5 +27,6 @@
  "appWallpaper": "Fond d’écran",
  "appLatencyHint": "Le temps de réponse du serveur, mesuré toutes les 15 secondes",
  "appResetBody": "Couleurs, affichage, vibrations et faits sur les chats reviennent à leur état d’origine. Serveurs et connexions restent.",
- "appApproveOld": "Sur le serveur, lancez {command}."
+ "appApproveOld": "Sur le serveur, lancez {command}.",
+ "appTime": "Heure"
 }

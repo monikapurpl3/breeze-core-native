@@ -27,5 +27,6 @@
  "appWallpaper": "Pozadina",
  "appLatencyHint": "Koliko dugo poslužitelj odgovara, mjereno svakih 15 sekundi",
  "appResetBody": "Boje, prikaz, vibracija i činjenice o mačkama vraćaju se na početne. Poslužitelji i prijave ostaju.",
- "appApproveOld": "Na poslužitelju pokreni {command}."
+ "appApproveOld": "Na poslužitelju pokreni {command}.",
+ "appTime": "Vrijeme"
 }
