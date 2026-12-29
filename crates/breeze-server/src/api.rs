@@ -285,6 +285,7 @@ impl App {
                 let who = self.guard(r, Guard::Device, now)?;
                 self.inside(r, m, inside, &who).await
             }
+            ("GET" | "HEAD", _) => Ok(crate::pages::get(path)),
             _ => Err(detail(404, "Not Found")),
         }
     }
@@ -348,8 +349,12 @@ impl App {
                 &json!({"detail": {"error": code, "detail": "missing or invalid X-API-Key header", "retryable": false}}),
             ))
         };
+        let v3 = r
+            .header("authorization")
+            .filter(|h| h.starts_with("Breeze3 "));
         match g {
-            Guard::Key => key(),
+            // A device that is logged in had the key once.
+            Guard::Key if v3.is_none() || r.header("x-api-key").is_some() => key(),
             Guard::Admin => match key() {
                 Ok(_) if !is_home(r.client()) => Err(detail(
                     403,
@@ -357,11 +362,8 @@ impl App {
                 )),
                 k => k,
             },
-            Guard::Device => {
-                if let Some(h) = r
-                    .header("authorization")
-                    .filter(|h| h.starts_with("Breeze3 "))
-                {
+            Guard::Key | Guard::Device => {
+                if let Some(h) = v3 {
                     let id: Result<Id, _> = self.door.borrow_mut().check(
                         h,
                         r.method.as_str(),

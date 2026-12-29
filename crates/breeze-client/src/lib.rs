@@ -5,6 +5,7 @@
 //! and hears is [`breeze_api`]'s.
 
 mod admin;
+mod card;
 mod live;
 mod old;
 mod pairing;
@@ -28,9 +29,10 @@ use serde_json::{Value, json};
 use tokio::sync::Mutex;
 
 pub use admin::Admin;
+pub use card::Card;
 pub use live::{Event, Live};
 pub use old::Old;
-pub use pairing::{Pairing, pair, upgrade};
+pub use pairing::{Pairing, pair, upgrade, upgrade_by};
 pub use wire::sleep;
 use wire::{Trust, Wire};
 

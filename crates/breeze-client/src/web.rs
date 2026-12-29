@@ -147,6 +147,8 @@ impl Body {
 
 impl Drop for Body {
     fn drop(&mut self) {
-        let _ = self.0.cancel();
+        // If it broke by itself, this fails, and nobody has to know.
+        let over = JsFuture::from(self.0.cancel());
+        wasm_bindgen_futures::spawn_local(async move { drop(over.await) });
     }
 }

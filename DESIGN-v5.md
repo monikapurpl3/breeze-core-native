@@ -140,8 +140,11 @@ home network only.
 ## Order
 
 1. `breeze-unit` and `breeze-login`: done.
-2. The store and its import; the server; v3; programs, timers, the stream.
-3. The web UI. 4. The app. 5. The CLI. Then packages, then the other ports.
+2. The store and its import; the server; v3; programs, timers, the stream:
+   done. Asking Midea for a unit's key, and backups, still are not.
+3. The web UI: done, but for that. `crates/breeze-web/build.sh` makes it, and
+   the server is compiled with what that leaves in `dist/`.
+4. The app. 5. The CLI. Then packages, then the other ports.
 
 Tests against 4.4.0 stay the rule: the same requests to both, the same
 answers, wherever v5 means to answer the same.

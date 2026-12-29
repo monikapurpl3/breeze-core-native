@@ -606,6 +606,8 @@ fn nobody_else_gets_in() {
         let me = Identity::new();
         let (server, _) = c.pair(&me).await;
         c.login(&me, &server).await;
+        // Who is logged in may ask what the key alone may ask.
+        assert_eq!(c.ask("GET", "/api/version", Value::Null).await.0, 200);
         // The API key alone opens nothing.
         assert_eq!(c.key("GET", "/api/units/state", Value::Null).await.0, 401);
         // A stranger cannot log in, however well they know the protocol.

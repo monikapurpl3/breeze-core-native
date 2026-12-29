@@ -27,6 +27,41 @@ fn unix() -> u64 {
     }
 }
 
+/// A v2 request before its signature: the key may be somewhere that signs
+/// but does not show it.
+pub(crate) struct Unsigned {
+    pub text: String,
+    id: String,
+    now: u64,
+    nonce: String,
+}
+
+impl Unsigned {
+    pub fn new(id: &str, method: &str, path: &str, body: &[u8]) -> Unsigned {
+        let mut nonce = [0u8; 16];
+        getrandom::fill(&mut nonce).expect("the system's random source");
+        let (now, nonce) = (unix(), breeze_login::hex(&nonce));
+        let body = breeze_login::hex(&sha3::Sha3_512::digest(body));
+        let text = format!("breeze-auth-v2\n{method}\n{path}\n{now}\n{nonce}\n{body}");
+        Unsigned {
+            text,
+            id: id.into(),
+            now,
+            nonce,
+        }
+    }
+
+    pub fn signed(self, signature: &[u8]) -> Vec<(&'static str, String)> {
+        vec![
+            ("x-breeze-auth-version", "2".into()),
+            ("x-breeze-key-id", self.id),
+            ("x-breeze-timestamp", self.now.to_string()),
+            ("x-breeze-nonce", self.nonce),
+            ("x-breeze-signature", STANDARD.encode(signature)),
+        ]
+    }
+}
+
 impl Old {
     pub(crate) fn headers(
         &self,
@@ -34,22 +69,13 @@ impl Old {
         path: &str,
         body: &[u8],
     ) -> Vec<(&'static str, String)> {
-        let (id, seed) = match self {
-            Old::Token(t) => return vec![("authorization", format!("Bearer {t}"))],
-            Old::Key { id, seed } => (id, seed),
-        };
-        let mut nonce = [0u8; 16];
-        getrandom::fill(&mut nonce).expect("the system's random source");
-        let (now, nonce) = (unix(), breeze_login::hex(&nonce));
-        let body = breeze_login::hex(&sha3::Sha3_512::digest(body));
-        let text = format!("breeze-auth-v2\n{method}\n{path}\n{now}\n{nonce}\n{body}");
-        let signature = ed25519_dalek::SigningKey::from_bytes(seed).sign(text.as_bytes());
-        vec![
-            ("x-breeze-auth-version", "2".into()),
-            ("x-breeze-key-id", id.clone()),
-            ("x-breeze-timestamp", now.to_string()),
-            ("x-breeze-nonce", nonce),
-            ("x-breeze-signature", STANDARD.encode(signature.to_bytes())),
-        ]
+        match self {
+            Old::Token(t) => vec![("authorization", format!("Bearer {t}"))],
+            Old::Key { id, seed } => {
+                let u = Unsigned::new(id, method, path, body);
+                let s = ed25519_dalek::SigningKey::from_bytes(seed).sign(u.text.as_bytes());
+                u.signed(&s.to_bytes())
+            }
+        }
     }
 }

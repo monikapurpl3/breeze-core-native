@@ -23,6 +23,25 @@ names! {
     } or Unknown
 }
 
+impl Swing {
+    pub fn of(vertical: bool, horizontal: bool) -> Swing {
+        match (vertical, horizontal) {
+            (true, true) => Swing::Both,
+            (true, false) => Swing::Vertical,
+            (false, true) => Swing::Horizontal,
+            (false, false) => Swing::Off,
+        }
+    }
+
+    pub fn vertical(self) -> bool {
+        matches!(self, Swing::Vertical | Swing::Both)
+    }
+
+    pub fn horizontal(self) -> bool {
+        matches!(self, Swing::Horizontal | Swing::Both)
+    }
+}
+
 /// The fan's steps, in percent; 102 is "as it sees fit".
 pub const FANS: [u8; 6] = [20, 40, 60, 80, 100, 102];
 

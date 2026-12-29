@@ -7,6 +7,7 @@ use breeze_login::keys::{Identity, Public};
 use breeze_login::pair::Device;
 use serde_json::{Value, json};
 
+use crate::old::Unsigned;
 use crate::wire::{Trust, Wire};
 use crate::{Error, Old, Profile, Result, say};
 
@@ -115,14 +116,42 @@ async fn known(wire: &Wire, url: &str, api_key: &str, server: &Public) -> Result
 /// Nobody types a code, so the server is believed to be the right one this
 /// once.
 pub async fn upgrade(url: &str, api_key: &str, old: &Old, me: &Identity) -> Result<Profile> {
+    let body = registration(me);
+    let headers = old.headers("POST", UPGRADE, &body);
+    register(url, api_key, headers, body).await
+}
+
+/// The same, for a v2 key that only signs: `sign` gets the text.
+pub async fn upgrade_by(
+    url: &str,
+    api_key: &str,
+    id: &str,
+    sign: impl AsyncFnOnce(&str) -> Option<Vec<u8>>,
+    me: &Identity,
+) -> Result<Profile> {
+    let body = registration(me);
+    let request = Unsigned::new(id, "POST", UPGRADE, &body);
+    let signature = sign(&request.text).await;
+    let signature = signature.ok_or_else(|| Error::Garbled("the old key does not sign".into()))?;
+    register(url, api_key, request.signed(&signature), body).await
+}
+
+const UPGRADE: &str = "/api/v3/upgrade";
+
+fn registration(me: &Identity) -> Vec<u8> {
+    let public = STANDARD.encode(me.public().as_bytes());
+    json!({ "public": public }).to_string().into_bytes()
+}
+
+async fn register(
+    url: &str,
+    api_key: &str,
+    mut headers: Vec<(&'static str, String)>,
+    body: Vec<u8>,
+) -> Result<Profile> {
     let wire = Wire::new(url, Trust::Anything)?;
-    let path = "/api/v3/upgrade";
-    let body = json!({"public": STANDARD.encode(me.public().as_bytes())})
-        .to_string()
-        .into_bytes();
-    let mut headers = old.headers("POST", path, &body);
     headers.push(("x-api-key", api_key.into()));
-    let v: Value = match wire.send("POST", path, &headers, body).await? {
+    let v: Value = match wire.send("POST", UPGRADE, &headers, body).await? {
         (200, b) => serde_json::from_slice(&b).map_err(|e| Error::Garbled(e.to_string()))?,
         (status, b) => return Err(Error::read(status, &b)),
     };

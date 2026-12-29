@@ -1,0 +1,10 @@
+[package]
+name = "breeze-words"
+version = "5.0.0-alpha.0"
+description = "Everything Breeze says to a person, in seven languages"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[build-dependencies]
+serde_json = { version = "1", features = ["preserve_order"] }
