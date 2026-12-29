@@ -38,6 +38,7 @@ tokio = { version = "1", features = ["net", "rt", "time", "sync", "macros", "sig
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
 [dev-dependencies]
+breeze-client = { path = "../breeze-client" }
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 tokio = { version = "1", features = ["full"] }
 # The unit's side of the protocol, for a pretend one.

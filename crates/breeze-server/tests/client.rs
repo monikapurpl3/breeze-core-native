@@ -1,0 +1,279 @@
+//! The real client against the real server. What a unit does is in
+//! `server.rs`; here the household has one without a key, which is enough to
+//! ask about.
+
+use std::path::Path;
+use std::rc::Rc;
+use std::time::Duration;
+
+use breeze_api::{Control, Curve, Kind, Mode, Program, Wish};
+use breeze_client::{Client, Error, Event, Old, Profile, pair, upgrade};
+use breeze_login::keys::Identity;
+use breeze_server::api::App;
+use breeze_server::door::Legacy;
+use breeze_server::start::{Settings, prepare};
+use breeze_server::testing::Folder;
+use serde_json::json;
+
+const KEY: &str = "the-household-key";
+
+struct Home {
+    dir: Folder,
+    url: String,
+    app: Rc<App>,
+}
+
+async fn start(dir: &Path, port: u16) -> (u16, Rc<App>) {
+    let s = Settings {
+        at: ([127, 0, 0, 1], port).into(),
+        home: dir.join("v5"),
+        from: dir.join("v4"),
+        legacy: Legacy::Upgrade,
+        names: String::new(),
+        cert: None,
+        state_log: None,
+        log_every: 300,
+    };
+    let (listener, tls, app) = prepare(&s).await.unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let running = app.clone();
+    tokio::task::spawn_local(
+        async move { breeze_server::serve::run(listener, tls, running).await },
+    );
+    (port, app)
+}
+
+async fn home() -> Home {
+    use sha2::Digest as _;
+    let dir = Folder::new();
+    std::fs::create_dir(dir.join("v4")).unwrap();
+    let old = ed25519_dalek::SigningKey::from_bytes(&[5; 32]).verifying_key();
+    let old = base64::Engine::encode(&base64::engine::general_purpose::STANDARD, old.as_bytes());
+    let token = breeze_login::hex(&sha2::Sha256::digest("secret"));
+    let write = |name: &str, v: serde_json::Value| {
+        std::fs::write(dir.join("v4").join(name), v.to_string()).unwrap()
+    };
+    write(
+        "config.json",
+        json!({"api_key": KEY, "units": [{"name": "Attic", "ip": "127.0.0.2", "port": 6444, "id": 7, "token": null, "key": null}]}),
+    );
+    write(
+        "devices.json",
+        json!({"devices": [
+        {"token_id": "a", "label": "Old", "token_hash": token, "created_at": 1.0},
+        {"token_id": "b", "label": "Newer", "auth_version": 2, "public_key": old, "created_at": 2.0}]}),
+    );
+    let (port, app) = start(&dir, 0).await;
+    Home {
+        dir,
+        url: format!("https://127.0.0.1:{port}"),
+        app,
+    }
+}
+
+fn local<F: Future<Output = ()>>(f: F) {
+    let r = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .unwrap();
+    tokio::task::LocalSet::new().block_on(&r, async {
+        tokio::time::timeout(Duration::from_secs(20), f)
+            .await
+            .expect("in time")
+    });
+}
+
+async fn paired(h: &Home, me: &Identity) -> Profile {
+    let p = pair(&h.url, KEY, "Phone", me).await.unwrap();
+    assert!(!p.approved().await.unwrap());
+    let code = p.code.clone();
+    h.app.door.borrow_mut().approve(&code, 1 << 33).unwrap();
+    // Approved long after it began: no longer.
+    assert!(!p.approved().await.unwrap_or(false));
+    let now = breeze_server::clock::unix() as u64;
+    h.app
+        .door
+        .borrow_mut()
+        .approve(&code, now)
+        .unwrap()
+        .unwrap();
+    assert!(p.approved().await.unwrap());
+    p.finish().await.unwrap()
+}
+
+fn again(me: &Identity) -> Identity {
+    Identity::from_seed(me.seed())
+}
+
+#[test]
+fn pair_ask_and_listen() {
+    local(async {
+        let h = home().await;
+        let me = Identity::new();
+        let p = paired(&h, &me).await;
+        assert!(p.pin.is_some(), "its own certificate, vouched for");
+        let c = Client::new(&p, again(&me)).unwrap();
+        let units = c.units().await.unwrap();
+        assert_eq!(
+            (
+                &units[0].name[..],
+                units[0].online,
+                units[0].state.is_none()
+            ),
+            ("Attic", false, true)
+        );
+        let mut live = c.listen().await.unwrap();
+        assert!(matches!(live.next().await.unwrap(), Event::Unit(u) if u.id == "7"));
+
+        let curve = Program {
+            name: "Day".into(),
+            enabled: true,
+            unit_ids: vec!["7".into()],
+            kind: Kind::Curve,
+            favourite: None,
+            schedule: vec![],
+            curve: Some(Curve {
+                operational_mode: Mode::Cool,
+                fan_speed: 102,
+                points: vec![],
+            }),
+            id: String::new(),
+        };
+        let saved = c.save(&curve).await.unwrap();
+        assert_eq!(
+            live.next().await.unwrap(),
+            Event::Changed("programs".into())
+        );
+        assert_eq!(
+            c.save(&Program {
+                name: "Night".into(),
+                ..saved.clone()
+            })
+            .await
+            .unwrap()
+            .id,
+            saved.id
+        );
+        assert_eq!(c.programs().await.unwrap()[0].name, "Night");
+        let e = c.apply(&saved.id).await.unwrap_err();
+        assert_eq!(
+            e.to_string(),
+            "Attic: unit has no V3 token and key configured"
+        );
+        c.delete_program(&saved.id).await.unwrap();
+        let t = c
+            .set_timer(&Wish {
+                unit_ids: vec!["7".into()],
+                minutes: Some(5),
+                ..Wish::default()
+            })
+            .await
+            .unwrap();
+        assert_eq!(t.settings, Control::power(false));
+        c.cancel_timer(&t.id).await.unwrap();
+        assert_eq!(c.timers().await.unwrap(), []);
+        // Many at once, over one connection and one login.
+        let all = (0..50).map(|_| c.programs());
+        let mut left: Vec<_> = all.map(Box::pin).collect();
+        for l in &mut left {
+            l.await.unwrap();
+        }
+    });
+}
+
+#[test]
+fn a_restarted_server_is_logged_in_to_again_without_a_word() {
+    local(async {
+        let h = home().await;
+        let me = Identity::new();
+        let p = paired(&h, &me).await;
+        let c = Client::new(&p, again(&me)).unwrap();
+        c.units().await.unwrap();
+        // Another server on the same files: it knows the phone and the
+        // certificate, and nothing of the session.
+        let (port, _) = start(&h.dir, 0).await;
+        let moved = Profile {
+            url: format!("https://127.0.0.1:{port}"),
+            ..p
+        };
+        let c2 = Client::new(&moved, again(&me)).unwrap();
+        c2.units().await.unwrap();
+        h.app
+            .door
+            .borrow_mut()
+            .revoke(&breeze_login::hex(&me.public().id()))
+            .unwrap();
+        assert!(c.units().await.unwrap_err().is_stranger());
+        c2.units().await.unwrap();
+    });
+}
+
+#[test]
+fn somebody_else_is_not_believed() {
+    local(async {
+        let (h, other) = (home().await, home().await);
+        let me = Identity::new();
+        let p = paired(&h, &me).await;
+        // Another server with another certificate: not even spoken to.
+        let wrong = Profile {
+            url: other.url.clone(),
+            ..p.clone()
+        };
+        let e = Client::new(&wrong, again(&me))
+            .unwrap()
+            .units()
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Error::Untrusted(_)), "{e:?}");
+        // One with a certificate that is trusted, but another identity.
+        let q = paired(&other, &me).await;
+        let wrong = Profile {
+            server: p.server.clone(),
+            ..q
+        };
+        let e = Client::new(&wrong, again(&me))
+            .unwrap()
+            .units()
+            .await
+            .unwrap_err();
+        assert!(matches!(e, Error::Untrusted(_)), "{e:?}");
+        // The wrong key of the household.
+        let e = pair(&h.url, "guess", "Phone", &me).await.err().unwrap();
+        assert!(matches!(e, Error::Refused { status: 401, .. }));
+        // Nobody there.
+        let e = pair("https://127.0.0.1:9", KEY, "Phone", &me)
+            .await
+            .err()
+            .unwrap();
+        assert!(matches!(e, Error::Unreachable(_)));
+        assert!(pair("127.0.0.1", KEY, "Phone", &me).await.is_err());
+    });
+}
+
+#[test]
+fn old_logins_move_over() {
+    local(async {
+        let h = home().await;
+        for old in [
+            Old::Token("secret".into()),
+            Old::Key {
+                id: "b".into(),
+                seed: [5; 32],
+            },
+        ] {
+            let c = Client::old(&h.url, KEY, old.clone());
+            // Its certificate is nobody's an old app would know.
+            assert!(matches!(c.unwrap().units().await, Err(Error::Untrusted(_))));
+            let me = Identity::new();
+            let p = upgrade(&h.url, KEY, &old, &me).await.unwrap();
+            Client::new(&p, again(&me)).unwrap().units().await.unwrap();
+            let e = upgrade(&h.url, KEY, &old, &Identity::new())
+                .await
+                .unwrap_err();
+            assert!(
+                matches!(e, Error::Refused { status: 401, .. }),
+                "once: {e:?}"
+            );
+        }
+    });
+}
