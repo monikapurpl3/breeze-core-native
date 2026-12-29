@@ -30,6 +30,7 @@ async fn start(dir: &Path, port: u16) -> (u16, Rc<App>) {
         from: dir.join("v4"),
         legacy: Legacy::Upgrade,
         names: String::new(),
+        proxies: Default::default(),
         cert: None,
         state_log: None,
         log_every: 300,

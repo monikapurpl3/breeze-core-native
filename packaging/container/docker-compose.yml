@@ -1,61 +1,42 @@
-# Breeze Core, plain HTTP on the LAN.
+# Breeze Core on the home network, encrypted with a certificate of its own.
 #
 #   docker compose up -d
+#   docker exec -it breeze-core breeze-core pair --ip 192.168.1.0/24
+#   docker exec breeze-core breeze-core api-key
 #
-# Pair first, or it will exit immediately with a message telling you to:
-#
-#   docker compose run --rm --network host breeze-core pair
-#
-# That needs host networking because discovery is a UDP broadcast and a bridge
-# network has no access to the units' layer 2. Normal operation does not: the
-# server only makes unicast TCP connections to addresses it already knows.
+# The network after --ip is your home network: a container is in one of its
+# own, and has to be told where to look. (With `network_mode: host`, on Linux,
+# it finds them by itself; then leave out `ports`.)
 
 services:
   breeze-core:
-    image: ghcr.io/monikapurpl3/breeze-core-native:4.0.1
+    image: ghcr.io/monikapurpl3/breeze-core-native:5.0.0
     container_name: breeze-core
     restart: unless-stopped
 
-    # NOT cosmetic. Everything scheduled here -- schedules, curves, timers --
-    # uses the server's local clock, and a container's clock is UTC unless you
-    # say otherwise. Get this wrong and every program fires at the wrong hour
-    # while the server looks perfectly healthy.
     environment:
+      # NOT cosmetic. Programs go off by the server's clock, and a container's
+      # is UTC unless you say otherwise: everything would happen at the wrong
+      # hour, and nothing would look wrong.
       TZ: Europe/Zagreb
-      BREEZE_HOST: 0.0.0.0
+      # What the certificate should be good for: this machine's address, or a
+      # name it has at home. Its own is the container's.
+      BREEZE_NAMES: 192.168.1.10
 
-    # Published to the LAN address you actually want to reach, not to every
-    # interface. Change 192.168.1.10 to this machine's address, or drop the
-    # host part if you genuinely want it on all of them.
+    # The address of this machine that you want to reach it at.
     ports:
       - "192.168.1.10:8420:8420"
 
+    # 4.x's volume is right as it is: its household is taken over from there.
     volumes:
       - breeze-config:/etc/breeze-core
 
-    # The image has no shell, no package manager and no writable filesystem
-    # outside the volume, so most of the usual hardening is already true of it.
-    # These make the rest explicit.
+    # There is no shell in the image and nothing to write outside the volume.
+    # This makes the rest explicit.
     read_only: true
     cap_drop: [ALL]
     security_opt:
       - no-new-privileges:true
-
-    # NO HEALTHCHECK, deliberately, and this is worth explaining because the
-    # obvious one is actively harmful.
-    #
-    # A container healthcheck has to be a command inside the container, and this
-    # image has no shell and no curl -- so the only candidate is the binary
-    # itself. `breeze-core diag` looks like the right answer and is not: part of
-    # what it checks is input validation, which it tests by POSTing a
-    # deliberately out-of-range temperature to a real unit. As a healthcheck
-    # that would send a control request to an air conditioner every 60 seconds,
-    # forever.
-    #
-    # Until there is a `breeze-core healthcheck` subcommand that does nothing
-    # but GET /api/health, the honest options are no healthcheck or one run from
-    # outside the container. Docker restarts the container if the process dies,
-    # which is the failure mode that actually happens.
 
 volumes:
   breeze-config:

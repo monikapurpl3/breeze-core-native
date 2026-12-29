@@ -2,7 +2,7 @@
 #
 #   docker buildx build -f packaging/container/Dockerfile.debug \
 #     --platform linux/amd64,linux/arm64 \
-#     -t ghcr.io/monikapurpl3/breeze-core-native:4.0.1-debug packaging/out
+#     -t ghcr.io/monikapurpl3/breeze-core-native:5.0.0-debug packaging/out
 #
 # For when something is wrong and `docker logs` is not enough. Identical binary,
 # identical paths, identical uid -- the only difference is that busybox is in
@@ -34,7 +34,8 @@ VOLUME ["/etc/breeze-core"]
 EXPOSE 8420
 ENV BREEZE_HOST=0.0.0.0 \
     BREEZE_PORT=8420 \
-    AC_CONFIG_DIR=/etc/breeze-core
+    BREEZE_FROM=/etc/breeze-core \
+    BREEZE_HOME=/etc/breeze-core/v5
 ENTRYPOINT ["/usr/bin/breeze-core"]
 CMD ["serve"]
 

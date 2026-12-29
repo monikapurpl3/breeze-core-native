@@ -33,16 +33,23 @@ pub async fn pair(s: &Settings, a: &Args) -> Said<()> {
     let quiet = a.has("no-prompt");
     let found: Vec<Value> = match a.value("ip") {
         // It says itself what it is, once it is asked to be added.
-        Some(ip) => vec![json!({"ip": ip, "known": false, "version": "?"})],
-        None => {
+        Some(ip) if !ip.contains('/') => {
+            vec![json!({"ip": ip, "known": false, "version": "?"})]
+        }
+        // Or a network: a server in a container is not in the one of the house.
+        net => {
             println!("Looking for air conditioners. This takes a few seconds.");
-            let v: Value = c.get("/api/units/scan").await.map_err(text)?;
+            let at = net.map_or(String::new(), |n| {
+                format!("?subnet={}", n.replace('/', "%2F"))
+            });
+            let v: Value = c.get(&format!("/api/units/scan{at}")).await.map_err(text)?;
             v["candidates"].as_array().cloned().unwrap_or_default()
         }
     };
     if found.is_empty() {
         println!("None answered. They have to be on, and in the same network as this machine.");
         println!("If you know the address of one: breeze-core pair --ip 192.168.1.50");
+        println!("If this is a container: breeze-core pair --ip 192.168.1.0/24, with your network");
     }
     let mut keyless = 0;
     for f in &found {

@@ -5,6 +5,7 @@ use std::process::ExitCode;
 use breeze_core::cli::{Args, admin, backup, control, diag, own, proxy, setup};
 use breeze_core::door::Legacy;
 use breeze_core::log;
+use breeze_core::proxies::Proxies;
 use breeze_core::start::{Settings, folders, run};
 
 const HELP: &str = "\
@@ -39,6 +40,8 @@ Settings, from the environment:
   BREEZE_FROM          4.x's folder, read once on the first start (/etc/breeze-core, on
                        Windows %ProgramData%\\breeze-core)
   BREEZE_NAMES         more names for the certificate, separated by commas
+  BREEZE_PROXY         a reverse proxy on another machine: its address or network. One
+                       on this machine needs nothing
   BREEZE_CERT, BREEZE_CERT_KEY
                        your own certificate and its key, PEM, instead of the server's
   BREEZE_LEGACY        what v1 and v2 logins may do: upgrade (themselves to v3, for 30
@@ -100,6 +103,8 @@ fn settings(a: &Args) -> Result<Settings, String> {
             "BREEZE_LEGACY: {legacy:?} is not upgrade, allow or refuse"
         ))?,
         names: get("BREEZE_NAMES", ""),
+        proxies: Proxies::parse(&get("BREEZE_PROXY", ""))
+            .map_err(|e| format!("BREEZE_PROXY: {e}"))?,
         cert,
     })
 }

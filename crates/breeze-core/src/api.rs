@@ -28,6 +28,7 @@ use crate::door::{Door, Legacy, is_home};
 use crate::house::House;
 use crate::keep::Kept;
 use crate::legacy::Presented;
+use crate::proxies::Proxies;
 use crate::report::About;
 use crate::timekeeper::Record;
 use crate::timers::Timer;
@@ -84,6 +85,7 @@ pub struct App {
     pub finished: Notify,
     pub scanning: Mutex<()>,
     pub about: About,
+    pub proxies: Proxies,
     pub api_key: String,
     pub certificate: Certificate,
 }
@@ -99,6 +101,8 @@ pub struct Certificate {
 #[derive(Debug, Clone, Copy)]
 pub struct From {
     pub peer: IpAddr,
+    /// It is a proxy whose word about its callers we take.
+    pub proxy: bool,
     pub tls: bool,
 }
 
@@ -206,15 +210,19 @@ impl Request {
         self.headers.get(name)?.to_str().ok()
     }
 
-    /// Who is really asking: the one the proxy on this machine names, if one
-    /// passed it on.
+    /// Who is really asking: the one our proxy names, if it passed this on.
     pub fn client(&self) -> IpAddr {
         let named = self
             .header("x-forwarded-for")
             .and_then(|x| x.rsplit(',').next()?.trim().parse().ok());
-        named
-            .filter(|_| self.from.peer.is_loopback())
-            .unwrap_or(self.from.peer)
+        named.filter(|_| self.from.proxy).unwrap_or(self.from.peer)
+    }
+
+    /// Whether they are at home. Of what somebody else's proxy passes on,
+    /// nobody knows where it comes from, so that is not.
+    pub fn at_home(&self) -> bool {
+        let through = !self.from.proxy && self.header("x-forwarded-for").is_some();
+        is_home(self.client()) && !through
     }
 
     pub fn json<T: DeserializeOwned>(&self) -> Result<T, Reply> {
@@ -242,10 +250,7 @@ impl App {
         // Unencrypted is for a proxy on this machine, and for old apps where
         // they are allowed, which know nothing else.
         let now = unix();
-        if !r.from.tls
-            && !r.from.peer.is_loopback()
-            && self.door.borrow().legacy(now as u64) != Legacy::Allow
-        {
+        if !r.from.tls && !r.from.proxy && self.door.borrow().legacy(now as u64) != Legacy::Allow {
             return unencrypted(&r);
         }
         self.route(&r, now).await.unwrap_or_else(|r| r)
@@ -390,7 +395,7 @@ impl App {
             // A device that is logged in had the key once.
             Guard::Key if v3.is_none() || r.header("x-api-key").is_some() => key(),
             Guard::Admin => match key() {
-                Ok(_) if !is_home(r.client()) => {
+                Ok(_) if !r.at_home() => {
                     turned_away(r, "that can only be done from the home network");
                     Err(detail(
                         403,
@@ -434,7 +439,7 @@ impl App {
                 }
                 let old = self.old(r, now)?;
                 // A bare token proves little: whoever read it once has it.
-                if old.version < 2 && !is_home(r.client()) {
+                if old.version < 2 && !r.at_home() {
                     turned_away(r, "a v1 login can only be upgraded from the home network");
                     return Err(detail(
                         403,
@@ -902,6 +907,16 @@ pub fn unwritten(e: std::io::Error) -> Reply {
 /// Somebody came over plain HTTP: a person's browser is sent to the
 /// encrypted address, a program is told.
 fn unencrypted(r: &Request) -> Reply {
+    if r.header("x-forwarded-for").is_some() {
+        // Sending it to https:// would send it round in circles.
+        let what = format!(
+            "a proxy at {} passes on requests without encryption, and this server does not know it. If it is yours, set BREEZE_PROXY={} in the settings of Breeze Core.",
+            r.from.peer, r.from.peer
+        );
+        static ONCE: std::sync::Once = std::sync::Once::new();
+        ONCE.call_once(|| eprintln!("breeze-core: {what}"));
+        return detail(421, what);
+    }
     let to = r
         .header("host")
         .and_then(|h| HeaderValue::from_str(&format!("https://{h}{}", r.path)).ok());

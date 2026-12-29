@@ -2,34 +2,29 @@
 #
 #   docker buildx build -f packaging/container/Dockerfile \
 #     --platform linux/amd64,linux/arm64 \
-#     -t ghcr.io/monikapurpl3/breeze-core-native:4.0.1 packaging/out
+#     -t ghcr.io/monikapurpl3/breeze-core-native:5.0.0 packaging/out
 #
 # The context is `packaging/out`, so the image ships the **same binary the
 # packages ship** rather than one compiled here. A container that is a different
 # build from the .deb is a container that can fail differently, and this project
 # has already spent a day on a bug that only appeared in one environment.
 #
-# The Python line needed five images — Alpine, Alpine+nginx, UBI v2, UBI v3 —
-# because an interpreter needs a distribution around it: the base decided which
-# wheels installed and which CPUs the extensions ran on. A static musl binary
-# has no such opinion, so the base is no longer a compatibility decision and
-# `scratch` is the honest answer.
-#
 # What is in here, and why each is unavoidable:
 #
-#   * the binary. Static musl, no libc at runtime, panel compiled in.
+#   * the binary. Static musl, no libc at runtime, web UI included.
 #   * **tzdata**. Not optional: everything scheduled here uses the server's
 #     local clock, and without zoneinfo a container with TZ=Europe/Zagreb set
 #     reports `utc_offset_seconds: 0` and fires every schedule two hours off,
 #     silently. Measured, not assumed.
 #   * an empty, writable /etc/breeze-core. `scratch` has no mkdir, so the
-#     directory has to arrive as a COPY.
+#     directory has to arrive as a COPY. It is the volume 4.x's images had: 5
+#     finds 4.x's household there, reads it once, and keeps its own files in
+#     v5/ inside it. So upgrading is changing the tag.
 #
 # What is deliberately NOT in here:
 #
 #   * ca-certificates. The TLS roots are compiled into the binary
-#     (webpki-roots, and zero rustls-native-certs), so cloud pairing works with
-#     no trust store on disk.
+#     (webpki-roots), so `breeze-core fetch` works with no trust store on disk.
 #   * /etc/passwd. It runs as a numeric uid, which needs no passwd entry.
 #   * a shell. Use the `:debug` tag for that.
 
@@ -56,11 +51,11 @@ COPY --from=prep /usr/share/zoneinfo /usr/share/zoneinfo
 COPY --from=prep /staged/breeze-core /usr/bin/breeze-core
 COPY --from=prep --chown=1001:1001 /staged/etc/breeze-core /etc/breeze-core
 
-# Numeric, because there is no /etc/passwd to name. 1001 is the uid the Python
-# images used, so a volume written by one is writable by the other.
+# Numeric, because there is no /etc/passwd to name. 1001 is the uid every
+# image before had, so their volumes are writable.
 USER 1001:1001
 
-# The four stores live here. Declared so `docker run` without a -v still keeps
+# Everything it knows is in here. Declared so `docker run` without a -v still keeps
 # state for the life of the container rather than silently losing a pairing.
 VOLUME ["/etc/breeze-core"]
 
@@ -71,15 +66,14 @@ EXPOSE 8420
 # here. Override with BREEZE_HOST if the container has its own address.
 ENV BREEZE_HOST=0.0.0.0 \
     BREEZE_PORT=8420 \
-    AC_CONFIG_DIR=/etc/breeze-core
+    BREEZE_FROM=/etc/breeze-core \
+    BREEZE_HOME=/etc/breeze-core/v5
 
-# The binary is the entrypoint, so `docker run <image> pair` runs the pairing
-# tool. That replaces the Python images' `docker exec breeze-setup`, which
-# needed a shell to wrap it.
+# The commands talk to the running server: docker exec breeze-core breeze-core pair
 ENTRYPOINT ["/usr/bin/breeze-core"]
 CMD ["serve"]
 
 LABEL org.opencontainers.image.title="Breeze Core" \
-      org.opencontainers.image.description="LAN-first REST API and web panel for Midea air conditioners" \
+      org.opencontainers.image.description="Midea air conditioners at home, without anybody's cloud" \
       org.opencontainers.image.source="https://github.com/monikapurpl3/breeze-core-native" \
       org.opencontainers.image.licenses="AGPL-3.0-or-later"

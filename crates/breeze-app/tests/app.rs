@@ -91,6 +91,7 @@ impl Server {
                     from: dir.join("v4"),
                     legacy: Legacy::Upgrade,
                     names: String::new(),
+                    proxies: Default::default(),
                     cert: None,
                     state_log: None,
                     log_every: 300,

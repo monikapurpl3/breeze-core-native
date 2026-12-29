@@ -62,7 +62,9 @@ pub async fn run(
                 continue;
             }
         };
-        let Some(place) = Place::take(&from_one, peer.ip().to_canonical()) else {
+        let ip = peer.ip().to_canonical();
+        let ours = app.proxies.knows(ip);
+        let Some(place) = Place::take(&from_one, ip, ours) else {
             continue;
         };
         let (tls, app) = (tls.clone(), app.clone());
@@ -70,7 +72,8 @@ pub async fn run(
             let _here = (permit, place);
             let _ = stream.set_nodelay(true);
             let from = |tls| From {
-                peer: peer.ip().to_canonical(),
+                peer: ip,
+                proxy: ours,
                 tls,
             };
             match timeout(PATIENCE, first(&stream)).await {
@@ -91,10 +94,11 @@ pub async fn run(
 struct Place(Rc<RefCell<HashMap<IpAddr, usize>>>, IpAddr);
 
 impl Place {
-    fn take(all: &Rc<RefCell<HashMap<IpAddr, usize>>>, ip: IpAddr) -> Option<Place> {
+    /// A proxy brings everybody's, and may have as many as it likes.
+    fn take(all: &Rc<RefCell<HashMap<IpAddr, usize>>>, ip: IpAddr, proxy: bool) -> Option<Place> {
         let mut map = all.borrow_mut();
         let n = map.entry(ip).or_default();
-        if *n >= MAX_FROM_ONE && !ip.is_loopback() {
+        if *n >= MAX_FROM_ONE && !proxy {
             return None;
         }
         *n += 1;
@@ -164,17 +168,18 @@ mod tests {
         let all = Rc::default();
         let (a, b) = ("10.0.0.1".parse().unwrap(), "10.0.0.2".parse().unwrap());
         let mut held: Vec<_> = (0..MAX_FROM_ONE)
-            .map(|_| Place::take(&all, a).unwrap())
+            .map(|_| Place::take(&all, a, false).unwrap())
             .collect();
-        assert!(Place::take(&all, a).is_none());
-        assert!(Place::take(&all, b).is_some());
+        assert!(Place::take(&all, a, true).is_some(), "a proxy of ours");
+        assert!(Place::take(&all, a, false).is_none());
+        assert!(Place::take(&all, b, false).is_some());
         held.pop();
-        assert!(Place::take(&all, a).is_some());
+        assert!(Place::take(&all, a, false).is_some());
         drop(held);
         assert!(all.borrow().is_empty());
         let me = "127.0.0.1".parse().unwrap();
         let many: Vec<_> = (0..MAX_CONNECTIONS)
-            .map(|_| Place::take(&all, me))
+            .map(|_| Place::take(&all, me, true))
             .collect();
         assert!(many.iter().all(Option::is_some));
     }

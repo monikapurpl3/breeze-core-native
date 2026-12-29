@@ -14,6 +14,7 @@ pub mod legacy;
 pub mod log;
 pub mod pages;
 pub mod plans;
+pub mod proxies;
 pub mod report;
 pub mod serve;
 pub mod start;

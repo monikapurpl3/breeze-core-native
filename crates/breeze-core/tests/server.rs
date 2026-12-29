@@ -273,6 +273,7 @@ fn settings(dir: &Path, legacy: Legacy) -> Settings {
         from: dir.join("v4"),
         legacy,
         names: "ac.example.org".into(),
+        proxies: Default::default(),
         cert: None,
         state_log: None,
         log_every: 300,
@@ -1189,5 +1190,44 @@ fn the_server_says_how_it_is_and_no_secrets() {
                 assert!(!text.contains(secret));
             }
         }
+    });
+}
+
+/// The same question, straight to the server, from wherever we say.
+#[test]
+fn only_a_proxy_of_ours_is_believed() {
+    local(async {
+        let h = home(Legacy::Upgrade).await;
+        let ask = async |peer: &str, proxy, tls, says: Option<&str>| {
+            let mut headers = http::HeaderMap::new();
+            headers.insert("x-api-key", API_KEY.parse().unwrap());
+            headers.insert("host", "ac.example.org".parse().unwrap());
+            if let Some(s) = says {
+                headers.insert("x-forwarded-for", s.parse().unwrap());
+            }
+            let r = breeze_core::api::Request {
+                method: http::Method::GET,
+                path: "/api/auth/devices".into(),
+                headers,
+                body: Default::default(),
+                from: breeze_core::api::From {
+                    peer: peer.parse().unwrap(),
+                    proxy,
+                    tls,
+                },
+            };
+            h.app.clone().handle(r).await.status().as_u16()
+        };
+        let (home, out) = (Some("192.168.1.9"), Some("203.0.113.5"));
+        // Ours, wherever it is, encrypted or not: it is who it says.
+        assert_eq!(ask("172.18.0.3", true, false, home).await, 200);
+        assert_eq!(ask("172.18.0.3", true, true, out).await, 403);
+        // Somebody's: not at home, whatever it says; and not in the open.
+        assert_eq!(ask("172.18.0.3", false, true, home).await, 403);
+        assert_eq!(ask("172.18.0.3", false, false, home).await, 421);
+        // Nobody in between.
+        assert_eq!(ask("192.168.1.9", false, true, None).await, 200);
+        assert_eq!(ask("192.168.1.9", false, false, None).await, 426);
+        assert_eq!(ask("203.0.113.5", false, true, None).await, 403);
     });
 }

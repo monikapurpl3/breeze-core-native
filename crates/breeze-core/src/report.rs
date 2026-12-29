@@ -15,7 +15,6 @@ use serde_json::{Value, json};
 
 use crate::api::{App, FEATURES, Reply, Request, VERSION, answer, reply};
 use crate::clock::Now;
-use crate::door::is_home;
 
 /// What it was started with.
 pub struct About {
@@ -158,7 +157,7 @@ impl App {
                 "process": process(),
                 "connection": {
                     "client_ip": client,
-                    "client_is_private": is_home(client),
+                    "client_is_private": r.at_home(),
                     "forwarded_for": r.header("x-forwarded-for"),
                     "host_header": r.header("host"),
                     "user_agent": r.header("user-agent"),

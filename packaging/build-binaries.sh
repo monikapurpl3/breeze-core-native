@@ -97,6 +97,7 @@ openbsd-amd64|x86_64-unknown-openbsd|OpenBSD $OPENBSD_REL only, its own librarie
 macos-arm64|aarch64-apple-darwin|Apple silicon, macOS 13+ (see packaging/macos/)
 macos-x86_64|x86_64-apple-darwin|Intel, macOS 13+ (see packaging/macos/)
 windows|x86_64-pc-windows-msvc|native build, no Zig
+windows-arm64|aarch64-pc-windows-msvc|clang and lld, against Microsoft's libraries
 "
 
 # A command cargo or cc-rs can run as a linker or compiler: on Windows that has
@@ -126,9 +127,12 @@ shim() {
   fi
 }
 
+# 5.0.0 is for Linux and Windows, on x86-64 and ARM64: that is what is built
+# without asking. The rest of the table is 4.x's, waits for 5.0.1, and is only
+# built when it is named.
 want=("$@")
+[ $# -gt 0 ] || want=(amd64 arm64 windows windows-arm64)
 selected() {
-  [ ${#want[@]} -eq 0 ] && return 0
   for w in "${want[@]}"; do [ "$w" = "$1" ] && return 0; done
   return 1
 }
@@ -213,6 +217,15 @@ while IFS='|' read -r label target note; do
           "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+crt-static -C link-self-contained=no" \
         cargo build --release -p breeze-core --target "$target"
       ;;
+    aarch64-pc-windows-msvc)
+      # By LLVM: Visual Studio's own ARM64 compiler is a component of its own.
+      llvm="${BC_LLVM:-/c/Program Files/LLVM/bin}"
+      env PATH="$llvm:$PATH" "CC_${under}=clang-cl" "CXX_${under}=clang-cl" "AR_${under}=llvm-lib" \
+          "CARGO_TARGET_${upper}_LINKER=lld-link" \
+          "CARGO_TARGET_${upper}_RUSTFLAGS=-C target-feature=+crt-static" \
+        cargo build --release -p breeze-core --target "$target"
+      exe=".exe"
+      ;;
     *windows-msvc)
       # The host toolchain already targets this; zigbuild would only get in the
       # way, and the MSVC linker is what produces a binary Windows runs without
@@ -273,7 +286,8 @@ while IFS='|' read -r label target note; do
     # was the one artifact that went stale.
     # Absolute, because the archive is written from inside a subshell that has
     # cd'd into the staging directory, where a relative $DIST means nothing.
-    zipfile="$REPO/$DIST/breeze-core-$VERSION-windows-x86_64.zip"
+    case "$label" in windows-arm64) name="$label" ;; *) name=windows-x86_64 ;; esac
+    zipfile="$REPO/$DIST/breeze-core-$VERSION-$name.zip"
     rm -f "$zipfile"
     stage="$(mktemp -d)"
     cp "$OUT/$label/breeze-core$exe" "$REPO/LICENSE" "$REPO/README.md" "$stage/"

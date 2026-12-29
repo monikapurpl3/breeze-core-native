@@ -19,6 +19,7 @@ use crate::api::{App, Certificate, VERSION};
 use crate::door::{Door, Legacy, UPGRADE_FOR, is_home};
 use crate::house::House;
 use crate::keep::{self, Devices, Kept, Server};
+use crate::proxies::Proxies;
 use crate::report::About;
 use crate::timers::Timer;
 use crate::{clock, import, log, serve, tls};
@@ -32,6 +33,8 @@ pub struct Settings {
     pub legacy: Legacy,
     /// Names and addresses the certificate should also be good for.
     pub names: String,
+    /// Proxies on other machines, whose word about their callers is taken.
+    pub proxies: Proxies,
     /// A certificate of the administrator's own: chain and key, PEM.
     pub cert: Option<(PathBuf, PathBuf)>,
     pub state_log: Option<PathBuf>,
@@ -180,6 +183,7 @@ pub async fn prepare(
             state_log: s.state_log.clone(),
             started: clock::unix(),
         },
+        proxies: s.proxies.clone(),
         api_key: server.api_key.clone(),
         certificate: Certificate {
             key: STANDARD.encode(public),
