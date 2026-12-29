@@ -160,6 +160,13 @@ fn main() -> ExitCode {
         println!("breeze-core {}", breeze_core::api::VERSION);
         return ExitCode::SUCCESS;
     }
+    // `breeze-core units | head -1` ends quietly, as any tool does. The server
+    // must not: for it, that is one client among many gone.
+    #[cfg(unix)]
+    if std::env::args().nth(1).as_deref() != Some("serve") {
+        // SAFETY: before there is a second thread, and nothing is handled.
+        unsafe { libc::signal(libc::SIGPIPE, libc::SIG_DFL) };
+    }
     // Post-quantum keys are large, and Windows gives the first thread one
     // megabyte. Eight are what Linux gives it.
     let all = std::thread::Builder::new().stack_size(8 << 20).spawn(go);

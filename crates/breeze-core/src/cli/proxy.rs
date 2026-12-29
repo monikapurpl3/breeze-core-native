@@ -239,9 +239,8 @@ mod linux {
 
         heading("Putting Breeze Core behind a reverse proxy");
         say(
-            "This puts a web server in front of Breeze Core, so it can be reached by name, over \
-             HTTPS, from outside your home. Breeze Core itself only speaks plain HTTP, on \
-             purpose: certificates are a web server's job.",
+            "This puts a web server in front of Breeze Core, so it can be reached by a name, with \
+             a certificate every browser knows, from outside your home too.",
         );
         say(
             "Before going further: a VPN into your home network is the safer way to reach it \
@@ -287,6 +286,18 @@ mod linux {
         let kind = choose_server(&mut ctx, options.server.as_deref())?;
         let Some(kind) = kind else { return Ok(1) };
         ctx.journal.server = Some(kind);
+        if modern(kind) == Some(false) {
+            say(&format!(
+                "This {} is too old for a post-quantum key exchange (nginx and Apache have it \
+                 with OpenSSL 3.5, Caddy since 2.10). Browsers will work through it. The Breeze \
+                 app will refuse to: it takes nothing less, and can then only be used at home, \
+                 at this machine's own address.",
+                kind.name()
+            ));
+            if !yes_no("Go on with it anyway?", false)? {
+                return Ok(1);
+            }
+        }
 
         // --- 2. the name ------------------------------------------------------------
         let domain = ask_domain(options.domain.as_deref())?;
@@ -317,14 +328,14 @@ mod linux {
         }
         heading("Done");
         say(&format!(
-            "Breeze Core is at https://{domain}/ once the certificate is in place. Point the app \
-             and the web panel there. Undo all of this with: sudo breeze-core proxy --undo"
+            "Breeze Core is at https://{domain}/ once the certificate is in place, for the app and \
+             for browsers. Undo all of this with: sudo breeze-core proxy --undo"
         ));
         say(
-            "One more check is worth doing from outside: on a phone with Wi-Fi off, open \
-             https://<the name>/api/system in the app's Nerd screen and make sure client_ip is \
-             your phone's public address, not 127.0.0.1. If it says 127.0.0.1, the LAN-only \
-             protection is not working, so stop and see the wiki page.",
+            "One more check is worth doing: with a phone's Wi-Fi off, type a wrong API key at \
+             that address. The server's log then says who was refused, and that must be the \
+             phone's address. If it is 127.0.0.1, everybody outside counts as being at home: \
+             undo this, and see the wiki.",
         );
         Ok(0)
     }
@@ -343,6 +354,31 @@ mod linux {
         let text = String::from_utf8_lossy(&out.stdout).to_string()
             + &String::from_utf8_lossy(&out.stderr);
         text.lines().next().map(|l| l.trim().to_string())
+    }
+
+    /// Whether it can exchange keys the way the app demands. Nothing if it
+    /// does not say.
+    fn modern(kind: Kind) -> Option<bool> {
+        let (bin, arg) = match kind {
+            Kind::Nginx => ("nginx", "-V"),
+            // Apache uses the system's.
+            Kind::Apache => ("openssl", "version"),
+            Kind::Caddy => ("caddy", "version"),
+        };
+        let out = Command::new(bin).arg(arg).output().ok()?;
+        let text = [out.stdout, out.stderr].concat();
+        modern_by(kind, &String::from_utf8_lossy(&text))
+    }
+
+    fn modern_by(kind: Kind, says: &str) -> Option<bool> {
+        let (says, least) = match kind {
+            Kind::Caddy => (says.trim().trim_start_matches('v'), (2, 10)),
+            // "built with OpenSSL 3.0.2 (running with OpenSSL 3.5.1)"
+            _ => (says.rsplit_once("OpenSSL ")?.1, (3, 5)),
+        };
+        let mut n = says.split(|c: char| !c.is_ascii_digit());
+        let mut next = || n.next()?.parse::<u32>().ok();
+        Some((next()?, next()?) >= least)
     }
 
     fn choose_server(ctx: &mut Ctx, asked: Option<&str>) -> Result<Option<Kind>, String> {
@@ -1328,6 +1364,37 @@ mod linux {
                 "$(id).example.com",
             ] {
                 assert!(!valid_domain(bad), "{bad}");
+            }
+        }
+
+        #[test]
+        fn an_old_web_server_is_known_by_what_it_says() {
+            for (kind, says, is) in [
+                (
+                    Kind::Caddy,
+                    "v2.10.0 h1:fonubSaQKF1YANl8TXqGcn4IbIRUDdfAkpcsfI/vX5U=",
+                    Some(true),
+                ),
+                (Kind::Caddy, "2.6.2\n", Some(false)),
+                (
+                    Kind::Nginx,
+                    "nginx version: nginx/1.22.1\nbuilt with OpenSSL 3.0.9 30 May 2023\n",
+                    Some(false),
+                ),
+                (
+                    Kind::Nginx,
+                    "built with OpenSSL 3.0.2 1 Jan 2024 (running with OpenSSL 3.5.1 1 Jul 2025)\nTLS SNI support enabled",
+                    Some(true),
+                ),
+                (Kind::Nginx, "built with LibreSSL 4.0.0", None),
+                (
+                    Kind::Apache,
+                    "OpenSSL 1.1.1w  11 Sep 2023 (Library: OpenSSL 1.1.1w  11 Sep 2023)",
+                    Some(false),
+                ),
+                (Kind::Apache, "OpenSSL 4.0.0", Some(true)),
+            ] {
+                assert_eq!(modern_by(kind, says), is, "{says}");
             }
         }
 

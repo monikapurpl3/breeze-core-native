@@ -39,6 +39,9 @@ tokio = { version = "1", features = ["net", "rt", "time", "sync", "macros", "sig
 zeroize = { version = "1", features = ["serde"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["aws_lc_rs"] }
 
+[target.'cfg(unix)'.dependencies]
+libc = "0.2"
+
 [dev-dependencies]
 hyper = { version = "1", features = ["client", "http1", "http2"] }
 tokio = { version = "1", features = ["full"] }

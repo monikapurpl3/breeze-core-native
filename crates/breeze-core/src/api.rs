@@ -222,6 +222,17 @@ impl Request {
     }
 }
 
+/// For whoever looks after the server, and for fail2ban: one line for every
+/// caller that is turned away for what it is, always with its address.
+fn turned_away(r: &Request, why: &str) {
+    let path: String = r.path.chars().take(60).collect();
+    eprintln!(
+        "breeze-core: refused {}: {why} ({} {path})",
+        r.client(),
+        r.method
+    );
+}
+
 fn unbase64(s: &str) -> Result<Vec<u8>, Reply> {
     STANDARD.decode(s).map_err(|_| detail(422, "not base64"))
 }
@@ -285,7 +296,7 @@ impl App {
             }
             ("DELETE", ["api", "auth", "devices", id]) => self
                 .guard(r, Guard::Admin, now)
-                .and_then(|_| self.revoke(id)),
+                .and_then(|_| self.revoke(r, id)),
             ("GET", ["metrics"]) => self.guard(r, Guard::Key, now).map(|_| self.metrics()),
             // Everything else is for paired devices.
             (_, ["api", inside @ ..]) => {
@@ -364,6 +375,7 @@ impl App {
             let code = if sent.is_empty() {
                 "no_credential"
             } else {
+                turned_away(r, "a wrong API key");
                 "bad_api_key"
             };
             Err(answer(
@@ -378,10 +390,13 @@ impl App {
             // A device that is logged in had the key once.
             Guard::Key if v3.is_none() || r.header("x-api-key").is_some() => key(),
             Guard::Admin => match key() {
-                Ok(_) if !is_home(r.client()) => Err(detail(
-                    403,
-                    "this admin action must come from the local network",
-                )),
+                Ok(_) if !is_home(r.client()) => {
+                    turned_away(r, "that can only be done from the home network");
+                    Err(detail(
+                        403,
+                        "this admin action must come from the local network",
+                    ))
+                }
                 k => k,
             },
             Guard::Key | Guard::Device => {
@@ -420,6 +435,7 @@ impl App {
                 let old = self.old(r, now)?;
                 // A bare token proves little: whoever read it once has it.
                 if old.version < 2 && !is_home(r.client()) {
+                    turned_away(r, "a v1 login can only be upgraded from the home network");
                     return Err(detail(
                         403,
                         "this old login can only be upgraded from the home network",
@@ -533,6 +549,10 @@ impl App {
             .map_err(unwritten)?
         {
             Some((id, label)) => {
+                println!(
+                    "breeze-core: {label:?} may come in now, let in from {}",
+                    r.client()
+                );
                 self.tell(Topic::Devices);
                 Ok(answer(200, &json!({"token_id": id, "label": label})))
             }
@@ -547,7 +567,8 @@ impl App {
             hello: String,
         }
         let hello = unbase64(&r.json::<Body>()?.hello)?;
-        let reply = self.door.borrow_mut().hello(&hello).map_err(refused)?;
+        let reply = self.door.borrow_mut().hello(&hello);
+        let reply = reply.map_err(|e| self.no_login(r, e))?;
         Ok(answer(200, &json!({"reply": STANDARD.encode(reply)})))
     }
 
@@ -559,7 +580,14 @@ impl App {
         let finish = unbase64(&r.json::<Body>()?.finish)?;
         let done = self.door.borrow_mut().finish(&finish);
         self.finished.notify_waiters();
-        done.map(|_| empty()).map_err(refused)
+        done.map(|_| empty()).map_err(|e| self.no_login(r, e))
+    }
+
+    fn no_login(&self, r: &Request, e: Refusal) -> Reply {
+        if matches!(e, Refusal::Forged) {
+            turned_away(r, "a login by a device nobody let in");
+        }
+        refused(e)
     }
 
     fn upgrade(&self, r: &Request, old: &str, now: u64) -> Out {
@@ -573,6 +601,10 @@ impl App {
             .upgrade(old, &public, now)
             .map_err(unwritten)?
             .ok_or_else(|| detail(422, "not a v3 identity"))?;
+        println!(
+            "breeze-core: the old login {old} is a v3 one now, from {}",
+            r.client()
+        );
         self.tell(Topic::Devices);
         Ok(answer(
             200,
@@ -591,11 +623,12 @@ impl App {
         answer(200, &new.chain(old).collect::<Vec<Value>>())
     }
 
-    fn revoke(&self, id: &str) -> Out {
+    fn revoke(&self, r: &Request, id: &str) -> Out {
         let known = self.door.borrow_mut().revoke(id).map_err(unwritten)?;
         if !known {
             return Err(detail(404, "no such device"));
         }
+        println!("breeze-core: device {id} was put out from {}", r.client());
         self.tell(Topic::Devices);
         Ok(empty())
     }
