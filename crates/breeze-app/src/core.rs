@@ -448,10 +448,10 @@ impl Core {
                 }
             }
             Heard::Stranger => self.thrown_out(),
-            Heard::Code(code, seconds) => {
+            Heard::Code { code, seconds, old } => {
                 self.welcome.busy = false;
                 self.stage = Stage::Pairing;
-                self.code = Some(Code { code, seconds });
+                self.code = Some(Code { code, seconds, old });
             }
             Heard::Paired(login) => self.paired(login),
             Heard::NotPaired(e) => self.not_paired(e),
@@ -980,6 +980,8 @@ impl Core {
         if self.likes.beep {
             wish.beep = Some(true);
         }
+        // Whoever goes on has read what was said, and may need the place.
+        self.note = None;
         let card = self.cards.iter_mut().find(|c| c.unit.id == unit);
         if let Some(next) = card.and_then(|c| c.ask(&wish)) {
             self.send(unit, next);

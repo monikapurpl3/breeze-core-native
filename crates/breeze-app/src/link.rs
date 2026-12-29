@@ -23,7 +23,11 @@ pub(crate) enum Heard {
     /// The server does not know this phone (any more).
     Stranger,
     /// A code to show, and how many seconds it is good.
-    Code(String, i64),
+    Code {
+        code: String,
+        seconds: i64,
+        old: bool,
+    },
     Paired(Login),
     NotPaired(Error),
 }
@@ -205,7 +209,11 @@ async fn pair_somehow(
         };
         match tried {
             Ok(p) => {
-                say(Heard::Code(p.code.clone(), 300));
+                say(Heard::Code {
+                    code: p.code.clone(),
+                    seconds: 300,
+                    old: false,
+                });
                 while !patiently(p.approved().await)?.unwrap_or(false) {
                     sleep(Duration::from_millis(1_200)).await;
                 }
@@ -255,7 +263,11 @@ async fn pair_with_4x(
     say: &impl Fn(Heard) -> bool,
 ) -> Result<Login> {
     let p = pair_old(url, key, label).await?;
-    say(Heard::Code(p.code.clone(), p.seconds));
+    say(Heard::Code {
+        code: p.code.clone(),
+        seconds: p.seconds,
+        old: true,
+    });
     loop {
         if let Some(Old::Key { id, seed }) = patiently(p.approved().await)?.flatten() {
             return Ok(Login::Old {

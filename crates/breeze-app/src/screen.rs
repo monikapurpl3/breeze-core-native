@@ -63,6 +63,8 @@ pub struct Code {
     pub code: String,
     /// How long it was good for when it was made.
     pub seconds: i64,
+    /// The server is a 4.x one: a code is approved there and nowhere else.
+    pub old: bool,
 }
 
 /// Something to say once. `n` tells two of the same text apart.

@@ -1,6 +1,6 @@
 {
  "appStranger": "Strežnik tega telefona ne spusti več noter. Znova ga seznani.",
- "appKeyHelper": "Na strežniku ga pokaže breeze-core api-key.",
+ "appKeyHelper": "Na strežniku ga pokaže breeze-core api-key. Pred različico 5 je to api_key v datoteki config.json.",
  "appApproveHow": "Na strežniku zaženi {command}. Ali na napravi, ki je že seznanjena: Nastavitve, nato »Spusti napravo noter«.",
  "appRepairBody": "Telefon dobi novo kodo. Prijava, ki jo ima zdaj, velja, dokler nova ni odobrena.",
  "appLegalese": "AGPL-3.0-or-later. Odjemalec za vaš lastni strežnik Breeze Core. Ta telefon se prijavlja s ključi, ki ga nikoli ne zapustijo.",
@@ -26,5 +26,6 @@
  "appAddressesHint": "Uporabi se tisti, ki se prvi odzove. Domači naslovi se naučijo sami.",
  "appWallpaper": "Ozadje",
  "appLatencyHint": "Kako dolgo strežnik odgovarja, merjeno vsakih 15 sekund",
- "appResetBody": "Barve, prikaz, vibriranje in dejstva o mačkah se vrnejo na začetne. Strežniki in prijave ostanejo."
+ "appResetBody": "Barve, prikaz, vibriranje in dejstva o mačkah se vrnejo na začetne. Strežniki in prijave ostanejo.",
+ "appApproveOld": "Na strežniku zaženi {command}."
 }

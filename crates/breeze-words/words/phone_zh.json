@@ -1,6 +1,6 @@
 {
  "appStranger": "服务器不再允许此手机访问，请重新配对。",
- "appKeyHelper": "在服务器上运行 breeze-core api-key 即可查看。",
+ "appKeyHelper": "在服务器上运行 breeze-core api-key 即可查看。版本 5 之前为 config.json 中的 api_key。",
  "appApproveHow": "在服务器上运行 {command}。或者在已配对的设备上：设置，然后“批准设备”。",
  "appRepairBody": "手机会获得一个新的配对码。在新登录获批之前，现有登录仍然有效。",
  "appLegalese": "AGPL-3.0-or-later。连接您自己的 Breeze Core 服务器的客户端。本手机使用从不离开本机的密钥登录。",
@@ -26,5 +26,6 @@
  "appAddressesHint": "使用最先响应的地址。家中的地址会自动记住。",
  "appWallpaper": "壁纸",
  "appLatencyHint": "服务器的响应时间，每 15 秒测量一次",
- "appResetBody": "颜色、显示、振动和猫咪趣闻将恢复为初始状态。服务器和登录信息保留。"
+ "appResetBody": "颜色、显示、振动和猫咪趣闻将恢复为初始状态。服务器和登录信息保留。",
+ "appApproveOld": "在服务器上运行 {command}。"
 }

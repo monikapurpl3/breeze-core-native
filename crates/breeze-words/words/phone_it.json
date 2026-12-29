@@ -1,6 +1,6 @@
 {
  "appStranger": "Il server non lascia più entrare questo telefono. Abbinalo di nuovo.",
- "appKeyHelper": "Sul server, breeze-core api-key la mostra.",
+ "appKeyHelper": "Sul server, breeze-core api-key la mostra. Prima della versione 5 è api_key in config.json.",
  "appApproveHow": "Sul server, esegui {command}. Oppure su un dispositivo già abbinato: Impostazioni, poi «Fai entrare un dispositivo».",
  "appRepairBody": "Il telefono riceve un nuovo codice. L’accesso attuale resta valido finché il nuovo non viene approvato.",
  "appLegalese": "AGPL-3.0-or-later. Un client per il tuo server Breeze Core. Questo telefono accede con chiavi che non lo lasciano mai.",
@@ -26,5 +26,6 @@
  "appAddressesHint": "Si usa il primo che risponde. Gli indirizzi di casa si imparano da soli.",
  "appWallpaper": "Sfondo",
  "appLatencyHint": "Quanto impiega il server a rispondere, misurato ogni 15 secondi",
- "appResetBody": "Colori, schermo, vibrazione e curiosità sui gatti tornano come all’inizio. Server e accessi restano."
+ "appResetBody": "Colori, schermo, vibrazione e curiosità sui gatti tornano come all’inizio. Server e accessi restano.",
+ "appApproveOld": "Sul server, esegui {command}."
 }

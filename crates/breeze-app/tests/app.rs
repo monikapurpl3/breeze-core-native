@@ -265,10 +265,12 @@ fn from_the_first_start_to_a_warm_room() {
         n.text
     );
     assert_eq!(s.told.lock().unwrap()[2], 4 << 5 | 0x10 | 5);
+    // It is said until the next thing is done, and does not stand in its way.
     h.control(Control {
         swing_mode: Some(Swing::of(true, false)),
         ..Control::default()
     });
+    h.until("no more words", |s| s.note.is_none());
     h.until("the flap", |s| s.units[0].vertical && !s.units[0].busy);
     // Somebody else, with the remote.
     s.told.lock().unwrap()[1] = 0;
@@ -773,7 +775,8 @@ fn a_4x_server_at_home_by_its_address_alone() {
         label: String::new(),
     });
     h.until("a code", |s| s.stage == Stage::Pairing);
-    assert_eq!(h.now.code.as_ref().unwrap().code, "ABCD-EFGH");
+    let code = h.now.code.clone().unwrap();
+    assert_eq!((&code.code[..], code.old), ("ABCD-EFGH", true));
     let took = t.elapsed();
     assert!(took < Duration::from_millis(1_500), "{took:?}");
     drop(stop);

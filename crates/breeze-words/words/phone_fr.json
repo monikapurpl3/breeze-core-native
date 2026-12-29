@@ -1,6 +1,6 @@
 {
  "appStranger": "Le serveur n'autorise plus ce téléphone. Appairez-le de nouveau.",
- "appKeyHelper": "Sur le serveur, breeze-core api-key l'affiche.",
+ "appKeyHelper": "Sur le serveur, breeze-core api-key l’affiche. Avant la version 5, c’est api_key dans config.json.",
  "appApproveHow": "Sur le serveur, lancez {command}. Ou sur un appareil déjà autorisé : Réglages, puis « Autoriser un appareil ».",
  "appRepairBody": "Le téléphone reçoit un nouveau code. Sa connexion actuelle reste valable jusqu’à l’approbation de la nouvelle.",
  "appLegalese": "AGPL-3.0-or-later. Un client pour votre propre serveur Breeze Core. Ce téléphone se connecte avec des clés qui ne le quittent jamais.",
@@ -26,5 +26,6 @@
  "appAddressesHint": "La première qui répond est utilisée. Les adresses à la maison s’apprennent toutes seules.",
  "appWallpaper": "Fond d’écran",
  "appLatencyHint": "Le temps de réponse du serveur, mesuré toutes les 15 secondes",
- "appResetBody": "Couleurs, affichage, vibrations et faits sur les chats reviennent à leur état d’origine. Serveurs et connexions restent."
+ "appResetBody": "Couleurs, affichage, vibrations et faits sur les chats reviennent à leur état d’origine. Serveurs et connexions restent.",
+ "appApproveOld": "Sur le serveur, lancez {command}."
 }
