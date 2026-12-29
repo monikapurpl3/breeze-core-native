@@ -1181,10 +1181,10 @@ mod linux {
         for step in journal.steps.iter().rev() {
             reverse(&ctx, step)?;
         }
-        if let Some(kind) = journal.server {
-            if validate(&ctx, kind)? {
-                reload(&ctx, kind)?;
-            }
+        if let Some(kind) = journal.server
+            && validate(&ctx, kind)?
+        {
+            reload(&ctx, kind)?;
         }
         restart_breeze(&ctx)?;
         if !dry_run {
