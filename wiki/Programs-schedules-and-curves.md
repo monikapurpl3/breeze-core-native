@@ -1,7 +1,7 @@
 # Programs, schedules and curves
 
 Three kinds of stored behaviour, one endpoint family, one background thread.
-All of it lives in the **server**, so it runs whether or not a panel is open or
+All of it lives in the **server**, so it runs whether or not a page is open or
 a phone is on the network.
 
 | Kind | What it is | Fires |
@@ -123,44 +123,29 @@ Common to every kind:
 `enabled: false` is the polite way to stop a schedule for a season. Deleting it
 loses the times you worked out.
 
-## How the scheduler runs
+## How they run
 
-One background thread, waking every `AC_SCHED_TICK` seconds — 30 by default.
-Each pass:
+The server knows the next moment at which something is due, and sleeps until then,
+so a schedule goes off **in its minute, to the second**. A curve is looked at once a
+minute, and sends something only when the rounded temperature has changed.
 
-1. fires any **schedule** entry whose day and `HH:MM` match the current minute;
-2. computes each **curve**'s setpoint and applies it if the rounded value moved.
-
-Thirty seconds is coarser than the timer runner's fifteen, deliberately: **a
-schedule only has to land inside the right minute**, while a timer is a promise
-about a moment.
-
-Both go through `apply_to_unit` — **the same path as an HTTP control
-request** — so validation, per-unit locking and error handling are identical. A
-schedule cannot do anything to a unit you could not do yourself with `curl`.
-
-There is exactly **one scheduler thread**, and that is a correctness
-requirement rather than a tuning choice: two would fire every schedule twice.
-This is also why `BREEZE_BG_WORKERS` is the *poller's* fan-out and not a count
-of background threads — see [Configuration](Configuration).
+A program does what a tap does, by the same way and with the same limits. If a unit
+is not there at that moment, the log says so.
 
 ## Timezone, and the one real gotcha
 
-Times are **server-local**, in the server's own clock. Not the phone's.
+Times are those of the **server's** clock and time zone, not the phone's.
 
 **In a container that is UTC unless you set `TZ`.** A schedule that fires an
-hour or two off is almost always this. Check `utc_offset_seconds` on
-`GET /api/system`: a `0` on a machine that should not be UTC means the timezone
-database is not reachable, and everything time-based is quietly wrong.
+hour or two off is almost always this. `breeze-core diag` shows what it goes by.
 
 There is no daylight-saving cleverness beyond what the system's timezone
 database provides. `07:00` means 07:00 local, on both sides of a clock change.
 
-## Where it is stored
+## Where they are kept
 
-`programs.json`, mode `0600`, in your configuration directory — a third store
-alongside `config.json` and `devices.json`. It survives restarts and upgrades,
-and it is in the directory you should be backing up.
+With everything else the server knows, so they outlive restarts and updates, and a
+[backup](Command-line-tools#backup-and-restore) has them.
 
 ## Troubleshooting
 

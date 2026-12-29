@@ -21,8 +21,8 @@ the packages, and the setup of the host that serves them — is kept privately
 by the maintainer. It runs on one workstation, and the signing keys never
 leave it; the web host only ever holds signed files.
 
-`packaging/build-binaries.sh` stays here, because the
-[macOS check](Ports-and-architectures#macos) runs it on GitHub's Macs.
+`packaging/build-binaries.sh` stays here: it is how every program that is released
+was built.
 
 ## Versions and releases
 
@@ -63,28 +63,21 @@ from [aspic](https://aspic.salataputarica.hr.eu.org).
 
 ## What every release is checked against
 
-- `cargo test --workspace`, and clippy and rustfmt as a CI gate.
-- **Every package installed from the built repository**, in clean containers
-  of its distribution — Debian (amd64, i386, armhf, loong64), Termux,
-  AlmaLinux 9 and 8, openEuler, Arch, Alpine, Adélie (big-endian ppc64), Void
-  (glibc and musl), Gentoo, and OpenWrt 24.10 and 25.12 — the foreign
-  architectures under QEMU.
-- **Both directions, every time.** Every one of those clients will install
-  from an unsigned source if asked the wrong way, so each check first proves
-  the client *refuses* the repository without the key, then that it accepts
-  it with the key. Only the pair means anything.
-- The same checks against the **published** URL, after publishing: the only
-  thing that exercises DNS, TLS and the web server together.
-- Packages installed and **started** as a service; source packages rebuilt
-  with each distribution's own Rust; the Gentoo ebuild through a real
-  `emerge`; the BSD packages on real FreeBSD, NetBSD and OpenBSD machines;
-  the OPNsense plugin on OPNsense; `breeze-core proxy` against real nginx,
-  Caddy and Apache; the macOS binaries on GitHub's Apple-silicon and Intel
-  Macs.
-
-One lesson from all of it: **a test that enrols a credential must revoke
-it.** An early harness did not, and thirty-two real, working credentials piled
-up in a production `devices.json` before anyone noticed.
+- All tests, on Linux (x86-64 and ARM64) and Windows, against a pretend air
+  conditioner that speaks the real protocol.
+- **Every package, installed fresh and over the last release**, on Debian, Ubuntu,
+  AlmaLinux, Arch and Alpine: is what was there before still there, and as it was?
+  And under a real systemd: upgraded while it runs, after a crash, and back again.
+- **Both directions, every time.** A package manager will install from an unsigned
+  source if it is asked the wrong way, so each check first proves that it *refuses*
+  the repository without the key, and then that it accepts it with the key.
+- The same against the published addresses, afterwards.
+- A whole household in a network of its own, with units by
+  [breeze-mock](https://github.com/monikapurpl3/breeze-mock): pair, fetch, control,
+  log in from another machine.
+- `breeze-core proxy` with real nginx, Apache and Caddy, including somebody who makes
+  up where they are.
+- Real air conditioners, in a house where people live.
 
 ## Container images
 

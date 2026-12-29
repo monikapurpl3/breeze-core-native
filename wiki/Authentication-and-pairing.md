@@ -1,188 +1,119 @@
 # Authentication and pairing
 
-Two credentials, and control needs both. Neither one alone is enough, and that
-is the whole design.
+Who may control your air conditioners, and how the server knows.
 
-| | What it is | What it gets you |
-|---|---|---|
-| **API key** | one shared secret, in `config.json` | permission to *begin* pairing, and nothing else |
-| **Device credential** | one per client, revocable, expiring | permission to control units |
+## In short
 
-The API key is an **enrolment secret**. Leaking it does not let anyone touch an
-air conditioner: they can start a pairing, which then needs an admin on your LAN
-to approve it. That is the point of splitting the two.
+- Every phone, browser and command line is a **device** of its own, let in by
+  somebody at home, and can be put out alone.
+- A device has **two private keys that never leave it**. The server has the two
+  public halves.
+- **The server proves itself too**, with two keys of its own, in every login.
+- **No secret is ever sent**: not when pairing, not when logging in, not with a
+  request.
 
-## Pairing, end to end
+## The API key is not a password
 
-RFC 8628-style — the same shape as putting a code into a TV app.
+`sudo breeze-core api-key` shows it. A device needs it to ask to be let in, and
+that is all it opens. Somebody who has it can make a code appear on their own
+screen. Without somebody at home who approves it, nothing follows.
 
-```
-client                              server                        admin on the LAN
-  │                                   │                                  │
-  ├─ POST /api/auth/enroll/start ────►│  (needs the API key)             │
-  │◄──── session_id, user_code ───────┤                                  │
-  │      "BONG-W3GN", 60 seconds      │                                  │
-  │                                   │                                  │
-  │      shows the code to a human ───┼─────────────────────────────────►│
-  │                                   │◄─ POST /api/auth/enroll/approve ─┤
-  │                                   │   (must come from a private address)
-  ├─ POST /api/auth/enroll/poll ─────►│                                  │
-  │◄──── the device credential ───────┤                                  │
-```
+## Letting a device in
 
-```sh
-# on the server, or anywhere on the LAN
-sudo breeze-core approve BONG-W3GN
-```
+1. The device sends its public keys, and a promise about a random number.
+2. The server answers with its own keys and a random number.
+3. The device tells its number. It has to be the one it promised.
+4. Both work out **the code** from everything that was said, and the device shows
+   it: `KEGC-V8P7`, for five minutes.
+5. Somebody at home types it: `sudo breeze-core approve KEGC-V8P7`, or on a
+   device that is in already, under *Settings*, *Let a device in*.
 
-### The code
+If there were somebody in between, handing on their own keys to both sides, the
+two codes would differ and the server would not know the one on the screen. The
+promise in step 1 is there so that nobody can try numbers until the codes agree.
 
-Eight characters, hyphenated in the middle: `BONG-W3GN`. Standard base32 —
-`A`–`Z` and `2`–`7` — so `0`, `1`, `8` and `9` never appear, because a human
-reading a code aloud confuses them with `O`, `I`, `B` and `g`. Five random bytes,
-40 bits, exactly one base32 group so there is no padding. Stored **hashed**,
-compared in constant time, single-use.
-
-**It lives for 60 seconds**, or whatever `AC_CODE_TTL` says. Sixty is the right
-answer for a code somebody is actively typing, and a longer window is mostly
-useful to somebody who is not — but a slow phone on a slow network is a real
-thing, so the number is yours to set.
-
-### The credential
-
-- **256-bit**, stored **SHA-256-hashed** in `devices.json` — the plaintext is
-  handed out exactly once and never written down.
-- **Ten-year lifetime** by default (`AC_TOKEN_TTL_DAYS`, in days; set it to `0`
-  for credentials that never expire). Long on purpose: the failure mode of a
-  short lifetime is a phone that stops working while you are away from the LAN
-  that could re-approve it.
-- **Revocable individually**, by `token_id`, without disturbing any other
-  client.
-- Carries a **label** so the list is readable: "Monique's Phone", not a hash
-  prefix.
+## Who is in
 
 ```sh
-breeze-core devices                # what is enrolled
-breeze-core revoke 7f3c9a21        # one client, immediately
+sudo breeze-core devices
+sudo breeze-core revoke 3fb9174f        # the beginning of its number is enough
 ```
 
-## Two auth versions
+or *Settings*, *Devices* in the web UI and the app. Who is put out is out at once,
+also in the middle of a connection.
 
-Both are accepted by default. `AC_MIN_AUTH_VERSION=2` refuses v1 with `426
-Upgrade Required` — see [Signed auth (v2) migration](Signed-auth-v2-migration).
+This, like approving, **works only from the home network** and there is no setting
+for that. Who is asking is what the connection says, or the
+[proxy](Reverse-proxy-and-TLS) on the same machine. What some other proxy passes
+on never counts as coming from home.
 
-### v1 — bearer token
-
-```
-X-API-Key: <key>
-Authorization: Bearer <token>
-```
-
-Simple, and it puts a reusable secret on the wire every request. Fine over a
-VPN or on the LAN; less fine through anything you do not control.
-
-### v2 — Ed25519 request signing
-
-The client generates a keypair, registers only the **public** half, and signs
-every request. Nothing secret crosses the wire in either direction, ever.
-
-```
-X-API-Key:              <key>
-X-Breeze-Auth-Version:  2
-X-Breeze-Key-Id:        <token_id>
-X-Breeze-Timestamp:     <unix seconds>
-X-Breeze-Nonce:         <base64url, unpadded>
-X-Breeze-Signature:     <base64url Ed25519 signature>
-```
-
-The signature covers a canonical string of exactly six newline-separated fields:
-
-```
-breeze-auth-v2\n{METHOD}\n{path?query}\n{timestamp}\n{nonce}\n{sha3_512(body) hex}
-```
-
-Four things about that string are load-bearing:
-
-- **The path includes the query.** Signing the path alone would let a query be
-  swapped after the fact.
-- **The body digest is SHA3-512**, not SHA-2. WebCrypto implements no SHA-3 at
-  all, which is why the web panel ships a hand-written Keccak. Using the wrong
-  family means the client and server disagree about every request.
-- **The timestamp bounds replay** to a window either side of the server's clock.
-- **The nonce makes each request single-use** inside that window; the server
-  keeps a cache sized from it.
-
-Both base64 alphabets are accepted — standard and url-safe, padded or not.
-
-**In the browser, the private key is non-extractable.** WebCrypto creates it so
-that it can sign and will not hand the bytes back to the page that made it. It
-lives in IndexedDB. On Android it is a 32-byte seed in Keystore-wrapped storage.
-
-### A bad clock is recoverable
-
-A rejected signature normally tells you nothing, deliberately. The one exception
-is clock skew:
-
-```json
-{ "detail": { "error": "clock_skew", "retryable": true,
-              "server_time": 1788889209.7, "max_skew_seconds": 60 } }
-```
-
-The server includes its own time so a client can compute its offset and retry,
-which is why the default window is only 60 seconds each way: a wider window is
-a wider replay window, and this response fixes the actual problem instead.
-`AC_AUTH_SKEW_SECONDS` widens it for a client that cannot correct its own clock
-— an embedded thing with no RTC and no NTP — at that cost.
-
-## Admin actions are LAN-only, unconditionally
-
-Approving a pairing, listing devices and revoking one all require a **private
-source address**: loopback, RFC1918, or link-local. There is no setting to turn
-this off.
-
-The failure is a **`403`, not a `401`** — the credential was fine, the *location*
-was not, and a client retrying with better credentials would never succeed.
-
-> **Behind a reverse proxy this needs care.** Without `AC_BEHIND_PROXY=1` the
-> server sees the proxy's address, which is itself private — so every proxied
-> request passes the LAN check and it stops meaning anything at all. With it set,
-> the proxy must actually send `X-Forwarded-For` from the real client. Check
-> `connection.client_ip` on `GET /api/system`: if it reads `127.0.0.1` when you
-> connected from a phone, this is broken right now.
-
-## What the server stores, and what it never does
+## What it is made of
 
 | | |
 |---|---|
-| `config.json` | the API key in plaintext — it has to be, clients send it |
-| `devices.json` | credential **hashes** only, plus label, dates, `auth_version`, and the public key for v2 |
-| never | a device credential in plaintext, anywhere, after handing it out once |
-| never | any of it in `/api/config` or `/api/system` |
+| encryption | TLS 1.3, and only with X25519MLKEM768 for the key exchange |
+| the server's certificate | P-384, made by the server itself, or yours. A device remembers it when it is paired |
+| a device's signature | Ed25519 **and** ML-DSA-65, both over the SHA3-512 of the same message. Both have to be right |
+| the server's | the same two, with keys of its own |
+| logging in | X25519 and ML-KEM-768 together, fresh every time, signed by both sides |
+| every request | a counter, and HMAC-SHA3-512 over method, path, counter and body |
 
-Every secret comparison — API key, code hash, token hash — is constant-time.
-`breeze-core diag` greps the diagnostic responses for secret-looking values, so
-the omissions are checked rather than trusted.
+**Why two of everything?** Ed25519 and X25519 are old and well understood, and a
+large quantum computer would break them. ML-DSA and ML-KEM are made to withstand
+one, and are young. Whoever wants in has to break both.
 
-## What stops somebody guessing a pairing code
+**What a proxy sees.** A reverse proxy ends the encryption, so it can read what is
+said. It cannot make a request of its own or change one, because it never learns
+the secret.
 
-A code is 40 bits of base32, **single-use**, dead after **60 seconds**, compared
-in constant time, and stored only as a hash. Approving one additionally requires
-a private source address. A wrong, expired and already-used code all return the
-same `404` — telling them apart would tell a guesser which of the three they had
-achieved.
+**No clock is involved.** With 4.x, a phone whose clock was wrong was locked out.
+A counter does not care.
 
-**The enrolment endpoints are not rate-limited.** If the server is reachable
-from anywhere you do not control, put a limiter in the reverse proxy in front of
-it — see [Exposing it safely](Exposing-it-safely). The same applies to the API
-key, which has never been rate-limited.
+All of it down to the bytes, for whoever wants to check it or write another
+client: [DESIGN-v5.md](https://github.com/monikapurpl3/breeze-core-native/blob/main/DESIGN-v5.md).
+A second implementation in Python, on OpenSSL's cryptography, is in the
+repository and is tested against the server. **Nobody outside the project has
+audited it.**
 
-## If you lose things
+## Logins from before version 5
 
-| Lost | Consequence |
+| | |
 |---|---|
-| the API key | read it from `config.json`; it is not derived from anything |
-| `devices.json` | every client re-pairs. Annoying, not serious. |
-| **`config.json`** | **the serious one** — a paired V3 unit's token and key were issued once by a cloud that no longer hands them out. Back this file up. |
+| **version 1** | a token that is sent with every request. Whoever sees it has it |
+| **version 2** | every request signed with Ed25519 (4.x) |
 
-That last row is why every page here says to back up the config directory. It is
-not the API key that is irreplaceable; it is the units.
+An updated app or browser turns the one it has into a version 3 login by itself.
+The old one is gone in the same moment. For that the server takes them for 30
+days after version 5 first started, and for nothing else.
+
+- An upgrade replaces the old device and does not add one. If somebody else had
+  used your old login for it, your phone would stop working, and you would
+  notice. It is also marked in the list.
+- A version 1 login may do it from the home network only, because a token proves
+  little.
+
+`BREEZE_LEGACY` changes this: `allow` lets old logins do everything, as before,
+`refuse` lets them do nothing. See [Configuration](Configuration#old-logins).
+
+## Where the keys are
+
+| | |
+|---|---|
+| Android | encrypted with a key that is in the phone's Keystore and can't be read out |
+| a browser | in its own storage for this one address |
+| the command line | `~/.config/breeze-core/login.json`, readable by you only |
+| the server | `/var/lib/breeze-core`, readable by the service and root only |
+
+## When a device does not get in
+
+| it says | |
+|---|---|
+| *The server no longer lets this phone in* | somebody put it out, or the server began anew. Pair it again |
+| *it does not speak TLS 1.3 with X25519MLKEM768* | the proxy in front is too old: [Reverse proxy and TLS](Reverse-proxy-and-TLS) |
+| the old app: *Can't reach the server* | it is from before version 5. [Update it](Upgrading-to-5) |
+
+The server's log has a line for everybody it turns away, with their address:
+
+```
+breeze-core: refused 203.0.113.5: a wrong API key (POST /api/v3/pair)
+```

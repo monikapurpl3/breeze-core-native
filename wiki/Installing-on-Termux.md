@@ -1,5 +1,10 @@
 # Installing on Termux
 
+> **This is still about 4.4.0.** Version 5.0 is for Linux and Windows, and comes
+> to Termux with 5.0.1. 4.4.0 goes on working, also with Breeze 3, the new app.
+> The other pages of this wiki describe version 5; how 4.4.0 does things is in
+> [the wiki as it was then](https://github.com/monikapurpl3/breeze-core-native/tree/v4.4.0/wiki).
+
 Breeze Core on an Android phone or tablet, inside the
 [Termux](https://termux.dev) app: a package from aspic's Termux repository,
 run as a service by termux-services. An old phone that stays at home on the

@@ -4,19 +4,19 @@ A timer is **one-shot**: do this once, then forget about it. There are two
 kinds, and a unit can have one of each:
 
 - a **sleep timer** — "switch off in 45 minutes";
-- a **scheduled start** *(4.2.0)* — "switch on in 3 days at 07:30".
+- a **scheduled start** — "switch on in 3 days at 07:30".
 
 For anything recurring, you want
 [Programs, schedules and curves](Programs-schedules-and-curves).
 
 ## A client never sends a moment
 
-```sh
-curl -X POST http://server:8420/api/timers \
-  -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"unit_ids": ["153931628470980"], "minutes": 45}'
+```http
+POST /api/timers
+{"unit_ids": ["153931628470980"], "minutes": 45}
 ```
+
+(or, from a script, `breeze-core control 'living room' 45m`)
 
 That is deliberate, and it is the one design decision on this page worth
 understanding.
@@ -47,9 +47,9 @@ to `power_state: false`.
 But it is a **full control payload**, so "switch to eco in an hour" needs no
 second feature:
 
-```sh
--d '{"unit_ids": ["1539…"], "minutes": 60,
-     "settings": {"eco": true, "target_temperature": 26}}'
+```json
+{"unit_ids": ["1539…"], "minutes": 60,
+     "settings": {"eco": true, "target_temperature": 26}}
 ```
 
 Anything [Control schema](Control-schema) accepts goes in there, and the
@@ -59,10 +59,8 @@ hour.
 
 ## Switching on later
 
-*New in 4.2.0, advertised as the `timer_at` feature.*
-
-```sh
--d '{"unit_ids": ["1539…"], "days": 3, "at": "07:30"}'
+```json
+{"unit_ids": ["1539…"], "days": 3, "at": "07:30"}
 ```
 
 It fires on the server's date plus `days`, at `at` on the server's clock.
@@ -117,7 +115,7 @@ object to cancel rather than four. An empty list means every unit.
 | `DELETE` | `/api/timers/{id}` | cancel, whichever kind |
 | `GET` | `/api/timers/status` | is the runner alive, and when did it last look |
 
-All of them need full auth — API key **and** a device credential.
+All of them need a login.
 
 **Why `GET /api/timers` hides starts.** A client written before 4.2.0 treats
 every timer as a sleep timer, and would show a start three days out as
@@ -146,32 +144,18 @@ A timer on the wire looks like this:
 the scheduler works in. They are there to be read by a human; a client should
 use `seconds_remaining` and not parse them against its own clock.
 
-In `timers.json` a sleep timer has no `kind` at all, exactly as before 4.2.0,
-so a file written by 4.1 reads and writes unchanged. Only a start is stored
-with `"kind": "start"`.
+## How it goes off
 
-## How it actually fires
-
-A single background thread wakes every `AC_TIMER_TICK` seconds (15 by default),
-looks for anything due, and applies it.
-
-Fifteen seconds is finer than the scheduler's thirty, on purpose: **a schedule
-only has to land inside the right minute, but a timer is a promise about a
-moment.** "Off in 45 minutes" landing 40 seconds late is a worse answer than a
-schedule firing at 07:00:20.
-
-The timer goes through **exactly the same code path** as a control request from
-the panel — the same validation, the same per-unit lock, the same retry
-behaviour. A timer cannot do anything to a unit that you could not do yourself
-over HTTP.
+At its moment, to the second, and by the same way as a tap: with the same limits, and
+the same answer in the log if the unit does not take it.
 
 ## Timers survive a restart
 
-They live in `timers.json` alongside your other state, so restarting the
-service — or upgrading it — does not lose a pending timer.
+They are kept with everything else the server knows, so a restart or an update does
+not lose one.
 
-A **sleep timer** whose moment passed while the server was **down** fires on
-the next tick after it comes back, rather than being dropped. Worth knowing if a
+A **sleep timer** whose moment passed while the server was **down** fires as
+soon as it is back, rather than being dropped. Worth knowing if a
 machine was off for an hour: "switch off in 20 minutes" will happen shortly
 after boot, which is usually what you wanted and occasionally a surprise.
 
@@ -183,7 +167,7 @@ A **start** is only fired up to 15 minutes late; see
 Everything scheduled here uses the **server's local clock**. On a normal
 install that is whatever the machine is set to. **In a container it is UTC
 unless you set `TZ`**, and a timer that fires an hour or two off is almost
-always that and not a bug — check `utc_offset_seconds` on `GET /api/system`.
+always that. `breeze-core diag` shows what it goes by.
 
 That matters more for a start than a sleep timer: `"at": "07:30"` is 07:30 on
 the server's clock, so on a UTC container it is 07:30 UTC.
@@ -196,7 +180,7 @@ the server's clock, so on a UTC container it is 07:30 UTC.
 | `422` on a start | `at` is not `HH:MM`, `days` is over 30, the time has already gone today, `settings` was given, or `minutes` and `at` were both given |
 | `404` on create | an unknown unit id — ids are **strings**, and sending one as a JSON number silently rounds it |
 | a start is not in `GET /api/timers` | it is there with `?kind=all`; see [the endpoints](#the-endpoints) |
-| an older app shows no start the panel set | as intended: an app from before starts does not see them, rather than mistaking one for a sleep timer |
+| an old app shows no start that was set elsewhere | as intended: an app from before starts does not see them, rather than mistaking one for a sleep timer |
 | fires at the wrong time | server timezone; see above |
 | never fires | check `GET /api/timers/status` for the runner's last pass. A start is dropped if the server was down more than 15 minutes past it |
 | fired but nothing happened | the unit was unreachable. The attempt is real; the air conditioner declined |

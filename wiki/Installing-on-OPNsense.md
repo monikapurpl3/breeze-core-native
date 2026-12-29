@@ -1,5 +1,10 @@
 # Installing on OPNsense
 
+> **This is still about 4.4.0.** Version 5.0 is for Linux and Windows, and comes
+> to OPNsense with 5.0.1. 4.4.0 goes on working, also with Breeze 3, the new app.
+> The other pages of this wiki describe version 5; how 4.4.0 does things is in
+> [the wiki as it was then](https://github.com/monikapurpl3/breeze-core-native/tree/v4.4.0/wiki).
+
 A GUI plugin, `os-breeze-core`. One package, installed by hand, with a settings
 page under **Services → Breeze Core**.
 

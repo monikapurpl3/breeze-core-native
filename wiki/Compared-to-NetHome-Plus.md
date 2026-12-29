@@ -25,10 +25,10 @@ Everything below follows from that.
 | the path a command takes | phone → vendor cloud → unit | client → unit |
 | works with the internet down | no | **yes** |
 | works if the vendor shuts the service off | no | **yes** |
-| latency | seconds, variable | ~1–2 s, and it is the unit's own speed |
+| from the tap to the unit | seconds, variable | about 0.75 s, and that is the unit's own speed |
 | who can see your usage | the vendor | you |
 | accounts | one, with the vendor | none |
-| your data | their servers | four files on your machine |
+| your data | their servers | one folder on your machine |
 
 ## What you give up
 
@@ -36,7 +36,7 @@ Stated first, because a comparison page that only lists wins is an
 advertisement.
 
 - **You have to run a server.** A Raspberry Pi, an old laptop, a NAS, a router
-  — it needs about 3 MB of disk and 2.5 MB of memory, so almost anything does.
+  — it needs about 8 MB of disk and as much memory, so almost anything does.
   But it is a thing you maintain, and if it is off, nothing works.
 - **Away-from-home access is your problem.** NetHome Plus works from anywhere
   by default, because everything goes via the cloud anyway. Here you need a VPN
@@ -46,9 +46,9 @@ advertisement.
   configuration file. Call it twenty minutes rather than five.
 - **No vendor support.** If it breaks, you read
   [Troubleshooting](Troubleshooting).
-- **You still need the vendor app once**, for some units. V3 units need a
-  `token` and `key` that only the vendor cloud issues. Breeze Core can fetch
-  them for you during pairing, but they originate there.
+- **You still need the vendor's app once**: it brings a unit into the Wi-Fi, and
+  most units need a key that only Midea gives, to the account they are paired
+  with. Breeze Core asks for it, once.
 - **Voice assistants and vendor integrations stop working**, because those go
   through the vendor's account. There is a REST API instead, which is more
   capable and more work.
@@ -59,8 +59,7 @@ advertisement.
   discontinued, no app update that drops your model. The protocol is
   implemented locally and cannot be switched off remotely.
 - **Every unit on one screen.** The vendor app is built around one unit at a
-  time; the panel shows all of them, and `GET /api/units/state` returns the lot
-  in one request.
+  time; the page and the app show all of them.
 - **Server-side scheduling that does not need a phone.** Schedules, curves and
   timers run in the server. NetHome Plus timers depend on the app and the cloud
   being reachable when they fire.
@@ -71,21 +70,19 @@ advertisement.
   no rate limits, no terms of service.
 - **Per-client credentials you can revoke.** Each phone and browser has its
   own, revocable individually. There is no shared password.
-- **It runs on the hardware you have.** Six Linux architectures, three BSDs,
-  Windows, OPNsense, OpenWrt, containers.
+- **It runs on the hardware you have**: Linux and Windows on x86-64 and ARM64, and
+  4.4.0 on a great deal more.
 - **No telemetry**, and nothing to opt out of.
 
 ## Can I use both?
 
 Yes, mostly — and it is worth knowing the one catch.
 
-Midea firmware accepts **one control connection at a time**. So the vendor app
-in the foreground on a phone can lock Breeze Core out, and the other way round.
-The symptom is a `503` from the API, or the vendor app saying the unit is
-offline. Close the other one and it clears.
+A unit answers one request at a time, whoever asks, so the two slow each other
+down a little while both are open. Nothing breaks.
 
-Keeping the vendor app installed is sensible anyway: it is how you re-pair a V3
-unit if you ever lose `config.json`.
+Keep the vendor's app installed anyway: you need it to pair a unit again, should
+you ever lose its key.
 
 ## What Breeze Core does not do
 
@@ -96,13 +93,14 @@ unit if you ever lose `config.json`.
   intention. If you already run Home Assistant, its own Midea integrations may
   suit you better; this is for people who want the appliance and not the
   platform.
-- **It does not touch the vendor cloud after pairing.** Which means it cannot
+- **It does not touch the vendor's cloud**, but for asking for a unit's key. Which means it cannot
   do anything that only exists there.
 
 ## Is my unit supported?
 
 If NetHome Plus (or a rebadge) controls it over Wi-Fi, very probably. The
-protocol is the same across V1, V2 and V3 units, and all three are handled.
+units it was made for speak the protocol's versions 2 and 3, and both are handled.
+Very old ones (version 1) are not.
 
 The test costs nothing:
 
@@ -110,9 +108,8 @@ The test costs nothing:
 sudo breeze-core pair
 ```
 
-It broadcasts and lists what answers. If your unit appears, it works. If
-something answers but cannot be decoded, `pair` says so explicitly rather than
-staying silent — that report is useful, so please open an issue with it.
+It lists what answers. If your unit appears, it works. If it does not although it
+is on and in the same network, please open an issue with its model.
 
 ## Getting started
 

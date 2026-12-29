@@ -1,37 +1,33 @@
 # REST API
 
-The one contract all three components share. This page is the reference: there
-is no generated schema and no `/docs` endpoint.
+What the server, the web page, the app and the command line say to each other, for
+whoever writes one more. **To control something from a script, use
+[`breeze-core control`](Command-line-tools#units-and-control)**: it does all of
+this for you, from any machine.
 
-Base URL is wherever the server binds, `http://<host>:8420` by default.
+The address is `https://<server>:8420`: TLS 1.3 with X25519MLKEM768, and nothing
+older. On the server itself, `http://127.0.0.1:8420` works too.
 
-## Authentication in one paragraph
+## Who may ask
 
-Two credentials, and control needs both. The **API key** is an *enrolment*
-secret — it gets you as far as starting a pairing and no further. A **device
-credential** is what actually authorises control, and each client has its own,
-revocable one. Full model: [Authentication and pairing](Authentication-and-pairing).
-
-```
-X-API-Key: <the key from config.json>
-Authorization: Bearer <device token>          # auth version 1
-```
-
-or, for auth version 2, the same key plus a signature:
+Two things: the **API key**, in `X-API-Key`, which only opens the door to pairing
+and to a few numbers; and a **login** as a device that was let in.
 
 ```
-X-API-Key:              <the key>
-X-Breeze-Auth-Version:  2
-X-Breeze-Key-Id:        <token_id>
-X-Breeze-Timestamp:     <unix seconds>
-X-Breeze-Nonce:         <base64url, unpadded>
-X-Breeze-Signature:     <base64url Ed25519 over the canonical string>
+Authorization: Breeze3 <session>.<count>.<tag>
 ```
+
+Pairing, logging in and that line are described, down to the bytes, in
+[DESIGN-v5.md](https://github.com/monikapurpl3/breeze-core-native/blob/main/DESIGN-v5.md).
+[`tests/reference.py`](https://github.com/monikapurpl3/breeze-core-native/blob/main/crates/breeze-login/tests/reference.py)
+does all of it in 200 lines of Python, and the crates `breeze-login` and
+`breeze-client` are there for Rust. How it is meant:
+[Authentication and pairing](Authentication-and-pairing).
 
 ## Every endpoint
 
-`open` needs nothing · `key` needs the API key · `full` needs key + device ·
-`lan` needs the key **and** a private source address
+`open` needs nothing · `key` needs the API key · `full` needs a login ·
+`lan` needs the API key **and** has to come from the home network
 
 | | Path | Guard | |
 |---|---|---|---|
@@ -43,21 +39,24 @@ X-Breeze-Signature:     <base64url Ed25519 over the canonical string>
 | `GET` | `/api/units/{id}/state` | full | one unit |
 | `POST` | `/api/units/{id}/control` | full | apply the fields present |
 | `GET` | `/api/units/{id}/capabilities` | full | what the firmware admits to |
-| `GET` | `/api/units/{id}/history` | full | recent samples, in memory |
-| `GET` | `/api/units/stream` | full | Server-Sent Events |
-| `GET` | `/api/units/scan` | full | discover units on the LAN |
+| `GET` | `/api/units/{id}/history` | full | the last 24 hours, from memory |
+| `GET` | `/api/units/stream` | full | Server-Sent Events; `?all` for everything a screen shows |
+| `GET` | `/api/units/scan` | full | look for units; `?subnet=192.168.1.0/24` to look there |
 | `POST` | `/api/units` | full | add a unit |
 | `PATCH` | `/api/units/{id}` | full | rename |
 | `DELETE` | `/api/units/{id}` | full | remove |
 | `GET` | `/api/config` | full | sanitised config — never a secret |
 | `GET` | `/api/system` | full | the whole deployment as the server sees it |
-| `POST` | `/api/auth/enroll/start` | key | begin pairing |
-| `POST` | `/api/auth/enroll/poll` | key | wait for approval |
+| `GET` | `/api/v3/certificate` | key | the server's certificate key, signed by the server |
+| `POST` | `/api/v3/pair` | key | begin pairing |
+| `POST` | `/api/v3/pair/{pairing}/reveal` | key | tell the number that was promised |
+| `GET` | `/api/v3/pair/{pairing}` | key | has somebody approved it? |
+| `POST` | `/api/v3/hello` · `/api/v3/finish` | key | log in |
+| `POST` | `/api/v3/upgrade` | an old login | turn it into a version 3 one |
 | `POST` | `/api/auth/enroll/approve` | **lan** | approve a code |
 | `GET` | `/api/auth/devices` | **lan** | enrolled credentials |
 | `DELETE` | `/api/auth/devices/{token_id}` | **lan** | revoke one |
 | `GET` | `/api/auth/whoami` | full | which credential am I |
-| `POST` | `/api/auth/upgrade` | full | move a v1 device to v2 |
 | `GET` | `/api/programs` | full | favourites, schedules, curves |
 | `POST` | `/api/programs` | full | create one |
 | `GET` | `/api/programs/{id}` | full | one |
@@ -69,9 +68,6 @@ X-Breeze-Signature:     <base64url Ed25519 over the canonical string>
 | `POST` | `/api/timers` | full | create one |
 | `DELETE` | `/api/timers/{id}` | full | cancel |
 | `GET` | `/api/timers/status` | full | runner health |
-
-A known path under the wrong method is `405` with an `Allow` header, so a client
-can tell "wrong verb" from "no such thing".
 
 ## State
 
@@ -109,18 +105,16 @@ fault.
 `POST /api/units/{id}/control` applies **only the fields present**. Everything
 else about the unit is left as it is.
 
-```sh
-curl -X POST http://server:8420/api/units/153931628470980/control \
-  -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"operational_mode": "HEAT", "target_temperature": 22.5}'
+```http
+POST /api/units/153931628470980/control
+{"operational_mode": "HEAT", "target_temperature": 22.5}
 ```
 
 The response is the unit's own state after the change — its echo, not what you
 asked for. That is what lets an optimistic UI be honest: the client reconciles
 against what happened.
 
-Since 4.1.1 it also carries **`not_applied`**: the fields of *this* request that
+It also carries **`not_applied`**: the fields of *this* request that
 the unit did not take — one value sent, another reported back. It is always
 present, empty when everything was taken, and lists only fields the request
 set. Units refuse more than you might expect: no flaps while switched off, none
@@ -147,8 +141,8 @@ Worth reading, because clients branch on them and the split is not arbitrary:
 | `401` | missing, wrong or expired credentials |
 | `403` | credentials fine, but an admin action came from a non-private address |
 | `404` | no such unit, program or timer |
-| `405` | the path exists under a different method |
-| `426` | the credential's auth version is below `AC_MIN_AUTH_VERSION` |
+| `421` | a proxy the server does not know passed it on: [`BREEZE_PROXY`](Reverse-proxy-and-TLS) |
+| `426` | an old login, or unencrypted HTTP: this server takes version 3 only |
 | `503` | the unit is unreachable, or refused the command |
 
 The rule is: a name the server does not recognise is a `400`, a number outside
@@ -158,42 +152,34 @@ its range is a `422`.
 the *unit* did not cooperate. Retrying may work; sending something different
 will not help.
 
-## Live state without polling
+## Live, without asking again and again
 
-```sh
-curl -N http://server:8420/api/units/stream \
-  -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN"
-```
+`GET /api/units/stream` never ends. It sends a `state` event with a unit's state now
+and whenever it changes, whoever changed it.
 
-Server-Sent Events. Every change is pushed — whether it came from you, another
-client, a schedule or a timer — so a panel does not poll.
+**`?all`** sends more, for a screen: first one `household` event with everything
+there is to show (units, what each can do, programs, timers, the server's own
+addresses at home), and the same again whenever something other than a state
+changed. An empty `devices` event says that somebody was let in or put out.
 
-Two things to know:
-
-- **The poller idles until somebody subscribes.** With no subscribers the server
-  makes no LAN traffic at all. The first event after connecting may therefore
-  take up to one tick (`AC_STREAM_TICK`, 5 s).
-- **Never compress this stream.** A buffering proxy holds events until its
-  window fills, which is indistinguishable from a dead connection. The server
-  excludes the stream from compression; if you put a proxy in front, give it
-  `proxy_buffering off` or Caddy's `flush_interval -1`.
+Nothing in between may hold it back: `proxy_buffering off` in nginx, which the server
+asks for by itself, `flush_interval -1` in Caddy.
 
 ## Timers
 
 A client never sends a moment. A sleep timer is asked for in **minutes**:
 
-```sh
-curl -X POST http://server:8420/api/timers \
-  -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  -H 'Content-Type: application/json' \
-  -d '{"unit_ids": ["153931628470980"], "minutes": 45}'
+```http
+POST /api/timers
+{"unit_ids": ["153931628470980"], "minutes": 45}
 ```
 
 and, since 4.2.0, a scheduled start as **days from the server's today** and a
 time on the **server's** clock:
 
-```sh
-  -d '{"unit_ids": ["153931628470980"], "days": 3, "at": "07:30"}'
+```http
+POST /api/timers
+{"unit_ids": ["153931628470980"], "days": 3, "at": "07:30"}
 ```
 
 The server computes the moment from its own clock and every response carries
@@ -211,34 +197,27 @@ and every timer says which it is in `kind`.
 client from before 4.2.0 never mistakes a start for a sleep timer. Starts are
 advertised as the `timer_at` feature. More: [Timers](Timers).
 
-## Diagnostics
+## Numbers
 
-`GET /api/system` returns the whole deployment as the server sees it: OS, init
-system, CPU, the four store paths and their modes, the units and their cached
-capabilities, enrolled devices, scheduler and stream state, and how *this*
-request reached the server.
+`GET /metrics` is for Prometheus: temperatures, whether each unit is there, requests
+and how long units take. It wants the API key in `X-API-Key`. A scraper has to speak
+the key exchange above: Prometheus does since it is built with Go 1.24.
 
-That last part earns its place — if `connection.client_ip` reads `127.0.0.1`
-when you connected from a phone, your proxy is not forwarding the real address,
-and that is exactly what silently breaks LAN-only approval.
+`GET /api/system` is everything the server knows about itself and its machine, and how
+*this* request got there. **No secret is in it.**
 
-**It never contains a secret.** Not the API key, not a device credential, not a
-unit's V3 token or key. `breeze-core diag` greps the response for
-secret-looking values, so the omission is checked rather than trusted.
-
-## Errors have a body
+## When something is refused
 
 ```json
 { "detail": "Unknown mode: TELEPORT" }
 ```
 
-Auth failures carry more, so a client can react rather than guess:
+and for a login, more, so that a program knows what to do:
 
 ```json
-{ "detail": { "error": "clock_skew", "retryable": true,
-              "server_time": 1788889209.7, "max_skew_seconds": 60 } }
+{ "detail": { "error": "no_session", "detail": "log in again", "retryable": true } }
 ```
 
-A `clock_skew` rejection includes the server's own time, which lets a client
-correct its offset and retry instead of failing permanently — the one auth error
-that is genuinely self-healing.
+`retryable` means: log in again and repeat it. With `false`, a person has to do
+something. Never throw a device's keys away because of a refusal: only
+`unknown_device`, from a server you reached, means that they are no longer good.

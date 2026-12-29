@@ -1,5 +1,21 @@
 # Ports and architectures
 
+**Version 5.0** is for these, and each was installed and started before it was
+published, unless it says otherwise:
+
+| | x86-64 | ARM64 |
+|---|---|---|
+| **Linux**: deb, rpm, pacman, apk, one static file | ✅ | ✅ |
+| **Containers** | ✅ | ✅ |
+| **Windows** | ✅ installer, zip | zip only, and nobody here could try it. The x86-64 installer should work there too, by emulation |
+
+**Everything else has 4.4.0** until 5.0.1, and it goes on working, also with
+Breeze 3. The rest of this page is about 4.4.0 and what it runs on.
+
+---
+
+## 4.4.0
+
 Which machines Breeze Core runs on, how the binaries are produced, and what is
 honestly absent.
 
@@ -13,7 +29,7 @@ one source tree, with no emulator in the build.
 There is no proof-of-concept tier. Every architecture below either has a signed
 package published on every release, or is listed here as absent with the reason.
 
-## What ships
+### What ships
 
 | Architecture | deb | rpm | pacman | apk | xbps | ipk/OpenWrt | ebuild | tarball |
 |---|---|---|---|---|---|---|---|---|
@@ -80,7 +96,7 @@ name, so the three ARM64 targets — `aarch64_generic`, `aarch64_cortex-a53` and
 `aarch64_cortex-a72` — are separate packages holding the same binary. Check
 yours with `. /etc/openwrt_release && echo "$DISTRIB_ARCH"`.
 
-## Cross-built, and why not emulated
+### Cross-built, and why not emulated
 
 Every Linux binary is cross-compiled on one machine:
 
@@ -105,7 +121,7 @@ Three compiler failures and one emulator failure, none of them faults in the
 code being built. They cannot happen here, because they were properties of the
 emulator rather than of the targets.
 
-## Static musl, and the one exception
+### Static musl, and the one exception
 
 Linux targets are **static musl**, linked by Zig. There is no libc at runtime,
 so one binary per architecture serves every distribution — the same file
@@ -123,7 +139,7 @@ runtime — a statically linked glibc binary resolves no hostnames at all. It
 fails at the point where it tries to reach something by name, which is a long
 way from where you would look for the cause.
 
-## The BSDs, cross-built
+### The BSDs, cross-built
 
 From the release after 4.3.2 the BSD binaries are cross-compiled on the same workstation as
 everything else, each against the C library of the release it is for, and
@@ -145,7 +161,7 @@ The tools that package them — FreeBSD's `pkg`, pkgsrc's `pkg_install` and
 workstation. Every package is still installed and run on a real machine of its
 system before a release; see [the honest cost](#the-honest-cost).
 
-## MIPS
+### MIPS
 
 **Shipped: mipsel_24kc and mips_24kc**, the two architectures most OpenWrt
 routers are. mipsel_24kc is MediaTek (MT7621, MT76x8); mips_24kc is Qualcomm
@@ -201,7 +217,7 @@ The traps still worth knowing:
   QEMU's user mode does not. It runs until its first floating-point
   instruction. A report from a real EdgeRouter is the check it is missing.
 
-## OpenWrt: two feeds, and the account that was never made
+### OpenWrt: two feeds, and the account that was never made
 
 **OpenWrt 25.12 replaced opkg with apk-tools 3.** Its packages are apk v3,
 in the ADB format, which is neither the `.ipk` opkg reads nor the apk v2
@@ -223,7 +239,7 @@ never had its `breeze` account, and procd, told to start the service as
 packages do (uid from 32768). Its helpers lock `/var/lock/passwd`, which only
 a booted system has, so they create `/var/lock` first.
 
-## Termux
+### Termux
 
 **Shipped: aarch64, arm and x86_64**, as Termux packages in their own signed
 apt repository at `/termux`. See [Installing on Termux](Installing-on-Termux).
@@ -257,7 +273,7 @@ Traps found getting there:
   seccomp profile refuses the value it asks for. The arm verification
   container runs without seccomp. Only that architecture needs it.
 
-## macOS
+### macOS
 
 Two tarballs, **`macos-arm64`** (Apple silicon) and **`macos-x86_64`** (Intel),
 about 2 and 2.4 MB, for **macOS 13 or newer**. They are cross-built on the same
@@ -294,7 +310,7 @@ installs it on both Macs, and on x86-64 and ARM64 Linux, each time it changes:
 see [Installing with Homebrew](Installing-with-Homebrew). Without Homebrew, the
 launchd template is in `deploy/init/com.breeze.core.plist`.
 
-## Oddities
+### Oddities
 
 For fun, 4.3.2 was also cross-built for sixteen systems outside the supported
 set: FreeBSD on arm64, armv7 and ppc64le; NetBSD and OpenBSD on arm64 and
@@ -305,7 +321,7 @@ no machine for any of them here — and they are frozen at 4.3.2. They are on a
 and [their own page](https://aspic.salataputarica.hr.eu.org/breeze-core/oddities/),
 which says how each was linked. A report from anyone who starts one is welcome.
 
-## The honest cost
+### The honest cost
 
 **Cross-built binaries are less obviously trustworthy than natively built
 ones.** That is true, and it is not waved away here. What is checked, and what

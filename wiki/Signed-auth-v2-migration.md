@@ -1,5 +1,9 @@
 # Signed auth (v2) migration
 
+> **For servers with 4.x.** Version 5 has logins of its own, version 3, and every
+> app and browser moves to them by itself:
+> [Authentication and pairing](Authentication-and-pairing).
+
 **This is optional.** Both auth versions are accepted by default and there is
 no deprecation date. If your server is on the LAN or behind a VPN, v1 is fine
 and you can close this page.

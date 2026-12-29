@@ -1,11 +1,18 @@
 # Installing on Windows
 
-A guided installer that registers a hardened Windows service. About a megabyte.
+A guided installer that sets up a Windows service. About 3 MB.
 
-**[Breeze-Core-Setup-4.4.0.exe](https://aspic.salataputarica.hr.eu.org/windows/Breeze-Core-Setup-4.4.0.exe)**
-· [sha256](https://aspic.salataputarica.hr.eu.org/windows/Breeze-Core-Setup-4.4.0.exe.sha256)
+**[Breeze-Core-Setup-5.0.0.exe](https://aspic.salataputarica.hr.eu.org/windows/Breeze-Core-Setup-5.0.0.exe)**
+· [sha256](https://aspic.salataputarica.hr.eu.org/windows/Breeze-Core-Setup-5.0.0.exe.sha256)
 
-x86-64 only.
+It is for x86-64, and Windows on ARM should run it as well, by emulation. For ARM64 there is also the
+program alone, built natively, as a zip on the
+[releases page](https://github.com/monikapurpl3/breeze-core-native/releases/latest).
+Nobody here has such a machine, so it has not been tried on one.
+
+**From 4.x:** run it over the old one. It keeps your settings, and takes over the
+units, devices and programs. The phones need Breeze 3:
+[Upgrading to 5](Upgrading-to-5).
 
 > **The installer downloads two small helpers while it runs** — NSSM, which
 > runs the server as a service, and the updater — each checked against a fixed
@@ -41,13 +48,12 @@ by default.
 
 - installs the executable and a few scripts into `%ProgramFiles%\Breeze Core`;
 - registers a service called **BreezeCore** running as **`LOCAL SERVICE`** —
-  not as SYSTEM, and not as you — bound to this machine's LAN address (the one
-  with a default gateway, so not a VMware or Hyper-V adapter);
-- creates `%ProgramData%\breeze-core` for the four store files, with its ACL
-  locked to that account;
+  not as SYSTEM, and not as you — listening for your home network;
+- creates `%ProgramData%\breeze-core` for what it knows, which only that account
+  and administrators can read;
 - adds a **LAN-only inbound firewall rule** for its port, 8420 unless chosen
   otherwise;
-- adds Start-menu shortcuts: **Pair AC units**, **Diagnose**, **Edit service
+- adds Start-menu shortcuts: **Find air conditioners**, **Diagnose**, **Edit service
   (nssm)**, **Set up Caddy reverse proxy**, **Uninstall** and **Check for
   updates**.
 
@@ -57,7 +63,7 @@ It is unsigned, so SmartScreen will object. The published SHA-256 is what you
 have to go on; check it before running:
 
 ```powershell
-Get-FileHash .\Breeze-Core-Setup-4.4.0.exe -Algorithm SHA256
+Get-FileHash .\Breeze-Core-Setup-5.0.0.exe -Algorithm SHA256
 ```
 
 ## Why it downloads NSSM
@@ -112,20 +118,19 @@ the source is published beside the binary on
 
 ## After installing
 
-Pair the units. Use the Start-menu shortcut, or from a terminal:
+The service runs already. Find the units: tick the box on the installer's last
+page, or use **Find air conditioners** in the Start menu. It asks for administrator
+rights, because only they may read what the server knows. In an elevated
+PowerShell:
 
 ```powershell
-& "$env:ProgramFiles\Breeze Core\breeze-core.exe" pair
+cd "$env:ProgramFiles\Breeze Core"
+.\breeze-core.exe pair
+.\breeze-core.exe api-key
 ```
 
-That writes `%ProgramData%\breeze-core\config.json`. Start the service:
-
-```powershell
-Start-Service BreezeCore
-```
-
-Then open `http://<this machine's LAN address>:8420` and pair a browser —
-[First run and pairing](First-run-and-pairing).
+Then open `https://<this PC's address>:8420` on any device at home:
+[First run and pairing](First-run-and-pairing#3-let-a-phone-or-a-browser-in).
 
 ### Changing the address or the port
 
@@ -181,7 +186,7 @@ What it renders, and why each part is there:
   enforces this itself as well, and the proxy's 403 is what the tripwire
   watches for;
 - **`flush_interval -1`** on the event stream, because Server-Sent Events are
-  one response that never ends, and a proxy that buffers gives you a panel with
+  one response that never ends, and a proxy that buffers gives you a page with
   no live state and no error anywhere to explain it;
 - **transport-security headers only.** The app already sends a strict CSP, and
   a second policy from the proxy would fight it.
@@ -207,24 +212,21 @@ Add/Remove Programs, or the uninstaller in the install directory. It removes
 the service, the firewall rules, the program files, the updater and its
 sign-in check.
 
-**`%ProgramData%\breeze-core` is kept.** A paired V3 unit's token and key were
-issued once by a cloud that no longer hands them out, so nothing in the
-packaging deletes them. Remove that folder by hand for a full wipe.
+**`%ProgramData%\breeze-core` is kept**, because Midea may never give your units'
+keys again. Remove that folder by hand to wipe everything.
 
 ## Differences worth knowing about
 
 | | On Windows |
 |---|---|
-| config directory | `%ProgramData%\breeze-core`, not `/etc/breeze-core` |
+| what the server knows | `%ProgramData%\breeze-core\v5`, not `/var/lib/breeze-core`. 4.x's files stay in the folder above it |
 | file modes | Windows has no mode bits; the directory's **ACL** is locked instead |
 | service account | `LOCAL SERVICE` |
 | service settings | NSSM's, in the registry (`nssm edit BreezeCore`), not an env file |
 | sandboxing | no systemd sandbox to lean on; the firewall rule and the service account are the isolation |
 | the binary | `breeze-core.exe`, and it is the same code as everywhere else |
 
-Everything else — the REST API, the panel, the CLI verbs, the store formats —
-is identical. A `config.json` written on Windows is readable on Linux and the
-other way round.
+Everything else is the same.
 
 ## If it will not start
 

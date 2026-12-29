@@ -1,11 +1,14 @@
 # Reverse proxy and TLS
 
-Breeze Core speaks **plain HTTP and has no TLS server**. That is deliberate:
-terminating TLS well means certificate issuance, renewal, OCSP, cipher policy
-and a decade of protocol history, all of which nginx, Apache and Caddy already
-do better than a 2 MB appliance daemon ever would.
+At home the server needs none of this: it encrypts by itself, with a certificate of
+its own. A proxy gives it a **name**, and a certificate every browser knows, and is
+what should stand in front when it can be reached from outside.
 
-So if you want HTTPS, something goes in front. This page is the configuration.
+> **The proxy has to be recent.** The Breeze app takes nothing less than a
+> post-quantum key exchange (X25519MLKEM768). **nginx and Apache** have it with
+> **OpenSSL 3.5** or newer (Debian 13, Ubuntu 26.04, RHEL 9.7 and 10.1, Fedora 43),
+> **Caddy** since **2.10**. `nginx -V` and `openssl version` tell. Older ones work
+> for browsers only.
 
 > Before you put this on the internet, read
 > [Exposing it safely](Exposing-it-safely). **A VPN is a better answer than
@@ -13,7 +16,7 @@ So if you want HTTPS, something goes in front. This page is the configuration.
 
 ## Or let `breeze-core proxy` do it
 
-New in 4.3.0, on Linux. It sets up any of the three servers below, asking before
+On Linux. It sets up any of the three servers below, asking before
 each step and saying what it is about to do:
 
 ```sh
@@ -41,12 +44,13 @@ sudo breeze-core proxy --undo                         # take it all back out
 4. **The certificate.** For nginx and Apache it runs `certbot` interactively, so
    Let's Encrypt asks for your email and the terms itself; certbot is offered
    if it is missing. Caddy gets its certificate on its own.
-5. **Breeze Core behind it.** It sets `BREEZE_HOST=127.0.0.1` and
-   `--behind-proxy` in `breeze-core.env`, shows the change, and restarts the
-   service. Then it checks the name through the proxy. If you choose to keep
-   the direct LAN address as well, it warns you never to forward port 8420
-   on the router. With `--behind-proxy` on, anyone who reaches that port
-   directly can claim to be on your network.
+5. **Breeze Core behind it.** It asks whether the server should also stay reachable
+   at home directly, which is encrypted as well and goes on working when the
+   internet does not. Then it sets `BREEZE_HOST` accordingly, restarts the service,
+   and looks at the result: as a browser would, and as strictly as the app.
+
+If the web server that is installed is too old for the app, it says so before it
+changes anything.
 
 **Every file it creates or replaces, and every command it runs, is recorded in
 `/etc/breeze-core/proxy-undo.json`.** A file it replaces is backed up first,
@@ -69,33 +73,34 @@ there. The Apache part supports the Debian
 (`/etc/apache2`) and Fedora (`/etc/httpd/conf.d`) layouts, and nginx's
 `conf.d` and Alpine's `http.d`.
 
-On **Windows** the same command opens the installer's Caddy wizard (also in
-the Start menu: *Breeze Core > Set up Caddy reverse proxy*). On the BSDs and
-OPNsense it points to this page. The configurations below are what it writes,
+On **Windows** there is the installer's Caddy wizard (also in the Start menu:
+*Breeze Core > Set up Caddy reverse proxy*). The configurations below are what it writes,
 so you can also do it by hand.
 
-## The four things a proxy in front of this must get right
+## The three things a proxy must get right
 
-Any proxy, in any configuration:
+1. **`X-Forwarded-For`, written anew and not added to.** The server goes by it, and
+   by nothing else, to know who is asking.
+2. **No buffering on `/api/units/stream`.** That answer never ends, and what is
+   held back arrives late. The server asks nginx for this by itself.
+3. **Where it is.** One on the same machine is believed, and speaks to the server
+   without encryption: `http://127.0.0.1:8420`. One **elsewhere**, on another
+   machine or in another container, has to be named to the server:
 
-1. **`X-Forwarded-For`, overwritten — not appended.** This is the one the
-   server reads, and the only one. `X-Real-IP` is ignored entirely.
-2. **`AC_BEHIND_PROXY=1` on the server**, or that header is not trusted and the
-   LAN-only admin check decides on the proxy's own address. With it on, only
-   the proxy may be able to reach the server's port. Bind it to `127.0.0.1`,
-   or anyone who reaches the port directly can write the header themselves.
-3. **No buffering on `/api/units/stream`.** Server-Sent Events are one response
-   that never ends.
-4. **Security headers in exactly one place.** Two `Content-Security-Policy`
-   headers are *intersected*, not deduplicated.
+   ```sh
+   # /etc/breeze-core/breeze-core.env
+   BREEZE_HOST=0.0.0.0
+   BREEZE_PROXY=192.168.1.5
+   ```
 
-Everything below is those four rules written out per proxy.
+   Whoever has that address is believed about who is asking, so name the one
+   machine and not the whole house. Until then the server turns away what it passes
+   on, and its log says what to set.
 
 ### Why overwritten and not appended
 
 If the proxy passes a client-supplied `X-Forwarded-For` through, anyone can
-claim to be `192.168.1.5` and approve their own pairing. The LAN-only check
-would read the forged value and agree.
+claim to be `192.168.1.5`, at home, and let their own device in.
 
 In nginx that is the difference between two variables that look
 interchangeable and are not:
@@ -171,8 +176,7 @@ And on the server side:
 
 ```sh
 # /etc/breeze-core/breeze-core.env
-BREEZE_HOST=127.0.0.1
-BREEZE_OPTS=--behind-proxy
+BREEZE_HOST=127.0.0.1        # or 0.0.0.0, to reach it at home without the proxy too
 ```
 
 Certificates with certbot: `sudo certbot --nginx -d breeze.example.org`. It
@@ -222,7 +226,7 @@ breeze.example.org {
 
 **Set no `trusted_proxies` anywhere.** That is what makes Caddy *overwrite*
 `X-Forwarded-For` with the real peer address. Adding a public range to
-`trusted_proxies` quietly turns the LAN-only check off, because Caddy then
+`trusted_proxies` quietly turns the check for being at home off, because Caddy then
 believes whatever the client claimed.
 
 Caddy sets `X-Forwarded-For` by default even without the `header_up` line. It
@@ -284,68 +288,31 @@ enabled, and is 2.4.10 or later for the `expr=` form.
 > check yours, send a request with a made-up `X-Forwarded-For` and look at
 > `client_ip` in `/api/system`, as below.
 
-## Check it, do not assume it
+## Try it
 
-`GET /api/system` reports how *the request you just made* reached the server,
-which is the only test that actually settles this:
-
-```sh
-curl -s -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  https://breeze.example.org/api/system \
-  | grep -oE '"(client_ip|client_is_private|forwarded_for|behind_proxy_enabled|scheme)":[^,}]*'
-```
-
-What you want to see, from a phone on mobile data:
-
-| Field | Should be |
-|---|---|
-| `client_ip` | your **real** public address |
-| `client_is_private` | `false` from outside, `true` from the LAN |
-| `behind_proxy_enabled` | `true` |
-| `scheme` | `https` — meaning the proxy said so |
-
-**If `client_ip` reads `127.0.0.1`, this is broken right now**, and the
-LAN-only admin check is currently passing every proxied request.
-
-From 4.3.0 the access log shows the same thing on every line. Behind a proxy it
-names the client the server believed, then the proxy:
-
-```
-203.0.113.9 (via 127.0.0.1) GET /api/health -> 200 (0.4ms)
-```
-
-Send one request with a made-up `X-Forwarded-For: 192.168.1.5` from outside.
-The line should still show your real address. If it shows `192.168.1.5`, the
-proxy is passing the client's header through.
-
-Then check the stream really streams:
+From outside, with a phone's mobile data for example, send a wrong key and a
+made-up address:
 
 ```sh
-curl -N -H "X-API-Key: $KEY" -H "Authorization: Bearer $TOKEN" \
-  https://breeze.example.org/api/units/stream
+curl -H "X-API-Key: wrong" -H "X-Forwarded-For: 192.168.1.5" https://breeze.example.org/api/version
+sudo journalctl -u breeze-core -n 3
+# breeze-core: refused 203.0.113.5: a wrong API key (GET /api/version)
 ```
 
-Events should trickle in. If nothing appears for a long time and then several
-arrive at once, something is buffering.
+The log has to have **your real address**. `192.168.1.5` means that the proxy passes
+on what callers send, and `127.0.0.1` that it says nothing. In both cases anybody
+counts as being at home, so put it right before you go on.
+
+Then open the name in a browser and in the app. `diag`, from a machine that logged
+in by that name, goes through the rest.
 
 ## Things that go wrong
 
-| Symptom | Cause |
+| | |
 |---|---|
-| pairing approval `403`s from the LAN | proxy not sending `X-Forwarded-For`, or `--behind-proxy` not set |
-| **anyone** can approve a pairing | the client's `X-Forwarded-For` passed through untouched; or `--behind-proxy` on while port 8420 is reachable directly, not only through the proxy; or a `trusted_proxies` that includes the internet. Before 4.3.0, also an *appended* header |
-| live updates arrive in bursts, or never | buffering on the stream route |
-| the stream dies after a minute | `proxy_read_timeout` too low — the response is meant never to end |
-| the panel loads but is unstyled, console full of CSP errors | security headers set in **both** places and intersected |
-| a redirect loop | `X-Forwarded-Proto` missing, so the server thinks it is on plain HTTP |
-| `426 Upgrade Required` | unrelated to the proxy — see [Signed auth (v2) migration](Signed-auth-v2-migration) |
-
-## A note on compression
-
-The server compresses responses with **gzip** — no brotli. Every client in play
-sends `gzip`, and brotli was several hundred kilobytes of binary for a few
-percent on documents this size.
-
-It **excludes the event stream** from compression itself. If your proxy
-compresses instead, exclude that path there too: a compressor with a buffer is
-a buffer.
+| the app: *it does not speak TLS 1.3 with X25519MLKEM768* | the proxy is too old, or its settings name the groups (`ssl_ecdh_curve` in nginx) and leave this one out |
+| `421`, *a proxy at … passes on requests without encryption* | it is not on this machine: `BREEZE_PROXY` |
+| *that can only be done from the home network*, at home | you opened the outside name, so you come in from outside. Use the server's own address for that |
+| changes arrive late or in bursts | something buffers `/api/units/stream` |
+| the connection breaks off after a minute | `proxy_read_timeout` is too short for an answer that never ends |
+| the page stays empty, and the browser's console speaks of a policy | the proxy adds a `Content-Security-Policy` of its own. The server sends the right one |

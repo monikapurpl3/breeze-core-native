@@ -1,5 +1,10 @@
 # Installing on the BSDs
 
+> **This is still about 4.4.0.** Version 5.0 is for Linux and Windows, and comes
+> to the BSDs with 5.0.1. 4.4.0 goes on working, also with Breeze 3, the new app.
+> The other pages of this wiki describe version 5; how 4.4.0 does things is in
+> [the wiki as it was then](https://github.com/monikapurpl3/breeze-core-native/tree/v4.4.0/wiki).
+
 Native packages for **FreeBSD**, **NetBSD** and **OpenBSD**, amd64. Each is
 built and verified on a real machine of that system — nothing here is
 cross-compiled, because Zig bundles no BSD libc and there is no honest way to

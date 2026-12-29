@@ -7,6 +7,7 @@ and, for every package manager, on
 
 | | | |
 |---|---|---|
+| **5.0.0** | 30 Dec 2026 | a new program: post-quantum encryption and logins, a new web UI, taps that take 0.75 s, a command line that works from anywhere. Linux and Windows first. [Upgrading to 5](Upgrading-to-5) |
 | **4.4.0** | 15 Nov 2026 | a CSV log of every unit's state; encrypted backup and restore; `sudo pair` no longer leaves a service that cannot start; NetBSD's service stays up after a reboot; a rustls security fix; `diag --nerd` from any directory |
 | **4.3.2** | 4 Oct 2026 | a web panel usable without a mouse or without sight; `control` says when a unit refuses. **13 Oct:** the same release for more machines — 32-bit x86, ARMv6 (every Raspberry Pi), LoongArch, big-endian POWER and Cavium Octeon, with no code change. **24 Oct:** OPNsense plugin `4.3.2_1`, the Devices tab working on PHP 8.5 in a development deployment |
 | **4.3.1** | 3 Oct 2026 | macOS; a Homebrew tap for macOS and Linux; the panel's header on phones |
@@ -19,6 +20,9 @@ and, for every package manager, on
 | **4.0.0** | 24 Aug 2026 | the Rust reimplementation: one static binary, installed over 3.x |
 
 ---
+
+**4.x** was the first version in Rust, and is what every system besides Linux and
+Windows has until 5.0.1.
 
 **3.x and earlier** are the Python implementation that 4.0.0 replaced.
 Everything published for it stays where it is and keeps installing, and the

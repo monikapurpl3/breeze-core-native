@@ -9,14 +9,14 @@
 - [From packages (apt/dnf/…)](Installing-from-packages)
 - [With containers](Installing-with-containers)
 - [On Windows](Installing-on-Windows)
-- [On the BSDs](Installing-on-the-BSDs)
-- [On OPNsense](Installing-on-OPNsense)
-- [On Termux (Android)](Installing-on-Termux)
-- [With Homebrew (macOS, Linux)](Installing-with-Homebrew)
-- [From source (any OS/init/libc)](Installing-from-source)
+- [On the BSDs (4.4)](Installing-on-the-BSDs)
+- [On OPNsense (4.4)](Installing-on-OPNsense)
+- [On Termux (4.4)](Installing-on-Termux)
+- [With Homebrew, macOS (4.4)](Installing-with-Homebrew)
+- [From source](Installing-from-source)
 
 **Use it**
-- [The web panel](The-web-panel)
+- [The web UI](The-web-panel)
 - [Programs, schedules, curves](Programs-schedules-and-curves)
 - [Timers](Timers)
 - [Command-line tools](Command-line-tools)
@@ -32,11 +32,13 @@
 - [Exposing it safely](Exposing-it-safely)
 - [Reverse proxy and TLS](Reverse-proxy-and-TLS)
 - [Troubleshooting](Troubleshooting)
-- [Signed auth (v2) migration](Signed-auth-v2-migration)
 
 **Coming from an earlier version**
+- [Upgrading to 5](Upgrading-to-5)
+- [What changed in 5](What-changed-in-5)
 - [Upgrading to 4.x](Upgrading-to-4)
 - [What changed in 4.x](What-changed-in-4)
+- [Signed logins of 4.x](Signed-auth-v2-migration)
 - [Version history](Version-history)
 
 **Develop and port**

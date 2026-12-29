@@ -1,5 +1,10 @@
 # Installing with Homebrew
 
+> **This is still about 4.4.0.** Version 5.0 is for Linux and Windows, and comes
+> to macOS and Homebrew with 5.0.1. 4.4.0 goes on working, also with Breeze 3, the new app.
+> The other pages of this wiki describe version 5; how 4.4.0 does things is in
+> [the wiki as it was then](https://github.com/monikapurpl3/breeze-core-native/tree/v4.4.0/wiki).
+
 On a **Mac** (Apple silicon or Intel, macOS 13 or newer), or under **Homebrew
 on Linux** (x86-64 or ARM64). One formula covers both, from a tap on aspic.
 New in 4.3.1.

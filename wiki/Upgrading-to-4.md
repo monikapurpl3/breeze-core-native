@@ -1,5 +1,8 @@
 # Upgrading to 4.x
 
+> **Coming from 4.x?** Then you want [Upgrading to 5](Upgrading-to-5). This page
+> is for everything before that, as the first of two steps.
+
 From any earlier release. The package name has never changed, so for most people
 this is an ordinary upgrade — your units, your API key, your enrolled phones and
 your programs all stay where they are.

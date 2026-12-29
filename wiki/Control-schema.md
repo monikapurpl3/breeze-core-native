@@ -1,6 +1,6 @@
 # Control schema
 
-Used identically by the API, the web panel, the app and the diagnostic CLI.
+Used identically by the API, the web page, the app and the command line.
 
 | Field | Values |
 |---|---|
@@ -16,11 +16,8 @@ client sends `beep: true` to make the unit chirp on accept.
 
 ## Where the bounds are enforced
 
-In one place, and it is worth knowing which, because it is the reason a bad value
-gets a `400` rather than reaching the unit: the request body is deserialised into
-a typed struct and the ranges are checked there, before any LAN traffic happens.
-The same struct is used by the HTTP route, the scheduler, the timer runner and
-`breeze-core control`, so none of them can apply a value the others would refuse.
+In one place, `breeze-api`, which the server, the page, the app and the command line
+all share. A program, a timer and a tap can do the same and no more.
 
 Out-of-range or unknown values are refused with `400` and a message naming the
 field. An unknown *enum member* is a `400` too — not silently coerced to a

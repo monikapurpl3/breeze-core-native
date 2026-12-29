@@ -5,51 +5,27 @@ like anything else. Snippets per distribution live on
 [the aspic index](https://aspic.salataputarica.hr.eu.org/); this page is what
 they do and what to check afterwards.
 
-**Every package declares no dependencies at all.** Not "few" — none. One static
-executable with the panel compiled into it, and the same file installs on
-Debian 12, Alpine and RHEL 8 alike.
+**Every package declares no dependencies at all.** It is one static program with
+the web page inside, and the same file runs on Debian, Alpine and RHEL alike.
 
 ## What you get
 
-| Family | Manager | Architectures |
+| Family | Manager | Version 5, for x86-64 and ARM64 |
 |---|---|---|
-| Debian · Ubuntu · Mint · Pop!_OS · Raspberry Pi OS · Devuan | `apt` | amd64, arm64, armhf (every Pi, the Zero included), i386, riscv64, ppc64el, s390x, loong64 |
-| Fedora · RHEL · AlmaLinux · Rocky · CentOS Stream · openEuler | `dnf` | x86_64, aarch64, armv7hl, riscv64, ppc64le, s390x, loongarch64 |
-| openSUSE Leap · Tumbleweed · SLES | `zypper` | the same rpms |
-| Arch · Manjaro · Artix · EndeavourOS | `pacman` | x86_64, aarch64, armv7h |
-| Alpine | `apk` | x86_64, x86, aarch64, armv7, armhf, riscv64, ppc64le, s390x |
-| Adélie Linux | `apk` | ppc64 (big-endian), from the same repository |
-| Void | `xbps` | x86_64, aarch64, armv7l, armv6l, riscv64, ppc64le — each in **glibc and musl** — and i686 |
-| Gentoo · Funtoo | `emerge` | an overlay: `~amd64 ~x86 ~arm ~arm64 ~loong ~ppc64 ~riscv ~s390` |
-| OpenWrt 25.12+ | `apk` (v3) | x86_64, i386_pentium4, 3 × aarch64, arm_cortex-a7, arm_arm1176jzf-s (Pi Zero/1), riscv64, loongarch64, **mipsel_24kc, mips_24kc, mips64_octeonplus** |
-| OpenWrt 24.10 and older | `opkg` | the same twelve |
+| Debian · Ubuntu · Mint · Raspberry Pi OS (64-bit) | `apt` | ✅ |
+| Fedora · RHEL · AlmaLinux · Rocky · CentOS Stream | `dnf` | ✅ |
+| openSUSE · SLES | `zypper` | ✅ the same rpms |
+| Arch · Manjaro · EndeavourOS | `pacman` | ✅ |
+| Alpine | `apk` | ✅ |
 
-32-bit x86 needs SSE2 (a Pentium 4, Athlon 64 or later). Every other
-architecture, and the details, are on [Ports and architectures](Ports-and-architectures).
+**Everything else has 4.4.0 for now**, from the same repository: 32-bit x86 and
+ARM, RISC-V, POWER, s390x and LoongArch in the families above, and Void, Gentoo,
+OpenWrt, [the BSDs](Installing-on-the-BSDs), [OPNsense](Installing-on-OPNsense) and
+[Termux](Installing-on-Termux). Version 5 comes to them with 5.0.1. The whole list:
+[Ports and architectures](Ports-and-architectures).
 
-Plus [the BSDs](Installing-on-the-BSDs), [OPNsense](Installing-on-OPNsense),
-[Termux](Installing-on-Termux), [Windows](Installing-on-Windows) and
+Also: [Windows](Installing-on-Windows) and
 [containers](Installing-with-containers).
-
-**Void gets two packages per architecture**, glibc and musl, holding the same
-bytes — the binary is static and does not care which libc the host has, but
-xbps keeps separate package indexes per architecture, so one package would be
-invisible to half of Void. It ships the runit service, disabled, the way Void
-expects.
-
-**Gentoo is an overlay rather than a package**, because that is Gentoo's unit
-of distribution for third-party ebuilds. `app-misc/breeze-core-bin` is a
-prebuilt package that needs no apology there: the binary is statically linked,
-so there is nothing a local build could specialise. On `arm` and `ppc64` the
-ebuild checks your `CHOST` and refuses rather than installing something that
-cannot run, because Gentoo's keywords are coarser than these binaries —
-`arm` spans armv4 through armv7 and both float ABIs, `ppc64` spans both
-endiannesses.
-
-`pacman` stops at three architectures because Arch has no official riscv64,
-ppc64le or s390x port for a repository to serve. Those packages are still
-built and attached to each release, so `pacman -U <url>` works on the
-unofficial ports.
 
 ## The repository is signed, and that is the point
 
@@ -79,90 +55,58 @@ AlmaLinux 8 included, before it is published.
 
 ## After installing
 
-The package installs the binary, a service unit, and an editable env file. It
-does **not** start the service, because there is nothing to serve yet.
+The service is there and not started yet.
 
 ```sh
-# 1. find the units on your network and write the config
-sudo breeze-core pair
+# 1. for the home network (not needed behind a reverse proxy on this machine)
+sudo sed -i 's/^BREEZE_HOST=.*/BREEZE_HOST=0.0.0.0/' /etc/breeze-core/breeze-core.env
 
-# 2. bind somewhere useful -- the default is loopback
-sudoedit /etc/breeze-core/breeze-core.env
-
-# 3. start it
+# 2. start it, now and after every restart
 sudo systemctl enable --now breeze-core
+
+# 3. find the air conditioners
+sudo breeze-core pair
 ```
 
-On other init systems, step 3 is:
+On Alpine, step 2 is
+`sudo rc-update add breeze-core default && sudo rc-service breeze-core start`.
 
-| Init | Command |
-|---|---|
-| systemd | `systemctl enable --now breeze-core` |
-| OpenRC (Alpine) | `rc-update add breeze-core && rc-service breeze-core start` |
-| procd (OpenWrt) | `/etc/init.d/breeze-core enable && /etc/init.d/breeze-core start` |
-
-**Loopback is the default on purpose.** A fresh install should not appear on the
-network before you have decided it should. Edit `BREEZE_HOST` to the LAN address
-you want to reach, or leave it and put a reverse proxy in front — see
-[Reverse proxy and TLS](Reverse-proxy-and-TLS). `0.0.0.0` is not the right
-answer; pick the interface.
-
-Full walkthrough of pairing, including what to do about V3 units:
+**It listens to its own machine only until you say otherwise**: something that was
+only just installed should not already be on the network. The rest, step by step:
 [First run and pairing](First-run-and-pairing).
 
-## Upgrading
+## Updating
 
-Whatever your package manager already does — your config, device tokens,
-programs and timers are untouched and the service stays enabled.
+Your package manager does it with everything else. The service is restarted, which
+takes a moment, and everything it knows stays. From 4.x:
+[Upgrading to 5](Upgrading-to-5).
 
-Coming from a version before 4.x, there is one extra step (swapping the
-repository) and a script that does it: [Upgrading to 4.x](Upgrading-to-4).
+## Where everything is
 
-**Stop the service before a manual upgrade.** If something else still holds port
-8420 the new server cannot bind, and the old one goes on answering
-`/api/health` — so a *failed* start looks like a success. Check identity, not
-liveness: `breeze-core --version`.
-
-## Where everything lands
-
-| Path | What |
+| | |
 |---|---|
-| `/usr/bin/breeze-core` | the executable, ~2.5 MB |
-| `/etc/breeze-core/` | the four store files ([Configuration](Configuration)) |
-| `/etc/breeze-core/breeze-core.env` | the editable service configuration |
-| `/usr/lib/systemd/system/breeze-core.service` | the unit (deb/rpm/pacman) |
-| `/etc/init.d/breeze-core` | OpenRC (apk) or procd (OpenWrt) |
-| `/usr/lib/breeze-core/breeze-core` | a **symlink** to the above, kept for compatibility |
+| `/usr/bin/breeze-core` | the program |
+| `/etc/breeze-core/breeze-core.env` | [its settings](Configuration) |
+| `/var/lib/breeze-core/` | what it knows: units, keys, devices, programs. For the service and root only |
+| `/etc/breeze-core/*.json` | 4.x's files, if there were any: read once, never changed |
+| `/usr/lib/systemd/system/breeze-core.service` | the service (Alpine: `/etc/init.d/breeze-core`) |
+| `/usr/lib/breeze-core/breeze-core` | a link to the program, where versions before 4 had it |
 
-That symlink is where earlier versions put the executable. It is kept because
-service units and people's own scripts name that path, and breaking it would cost
-more than the link does.
-
-`/usr/bin`, not `/usr/lib` — and on a SELinux system that is not cosmetic:
-`/usr/lib` is labelled `lib_t`, which gets no domain transition, so a service
-started from there runs in the wrong context.
-
-The packages create a `breeze` system user and the service runs as it, never as
-root. `/etc/breeze-core` is `0750` owned by that user, `config.json` is `0640`
-and the other three stores are `0600` — enforced by the server on every write,
-so a file restored from a loose backup gets tightened rather than staying loose.
+The service runs as the user `breeze`, which the package makes, and can do nothing
+but use the network and write its own folder.
 
 ## Removing it
 
 ```sh
-sudo apt remove breeze-core     # or dnf/zypper/pacman/apk/opkg equivalent
+sudo apt remove breeze-core     # or dnf, zypper, pacman, apk
 ```
 
-**Your configuration is kept.** `/etc/breeze-core` survives removal, on every
-packager, because a paired V3 unit's token and key cannot be re-issued and
-deleting them on `remove` would be unrecoverable. Purge it by hand if you
-genuinely mean to:
+**What it knew is kept**, because Midea may never give your units' keys again. To
+wipe that as well, once you are sure:
 
 ```sh
-sudo rm -rf /etc/breeze-core
+sudo rm -rf /etc/breeze-core /var/lib/breeze-core
 ```
-
-Back it up first if there is any chance you will want those units again.
 
 ## Verifying a package by hand
 
