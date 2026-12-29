@@ -228,18 +228,16 @@ fn one_good_half_of_a_signature_is_not_enough() {
         "another message"
     );
     let other = b.sign("device", &what);
-    for cut in [64] {
-        let mixed = [&good[..cut], &other[cut..]].concat();
-        assert!(
-            !a.public().verify("device", &what, &mixed),
-            "only Ed25519 is right"
-        );
-        let mixed = [&other[..cut], &good[cut..]].concat();
-        assert!(
-            !a.public().verify("device", &what, &mixed),
-            "only ML-DSA is right"
-        );
-    }
+    let mixed = [&good[..64], &other[64..]].concat();
+    assert!(
+        !a.public().verify("device", &what, &mixed),
+        "only Ed25519 is right"
+    );
+    let mixed = [&other[..64], &good[64..]].concat();
+    assert!(
+        !a.public().verify("device", &what, &mixed),
+        "only ML-DSA is right"
+    );
     assert!(
         !a.public()
             .verify("device", &what, &good[..SIGNATURE_LEN - 1])
