@@ -14,17 +14,8 @@ on:
         description: "Also install from the published tap on aspic"
         type: boolean
         default: false
-  push:
-    branches: [main]
-    paths:
-      - .github/workflows/macos.yml
-      - packaging/build-binaries.sh
-      - packaging/dist-archive.sh
-      - packaging/macos/**
-      - packaging/homebrew/**
-      - packaging/nfpm/breeze-core.env
-      - crates/**
-      - Cargo.lock
+  # By hand only, until 5.0.1: 5.0.0 is not for the Mac, and what Homebrew has
+  # is 4.4.0.
 
 permissions:
   contents: read

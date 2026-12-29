@@ -4,372 +4,131 @@ Guidance for Claude Code working in this repository.
 
 ## What this is
 
-The native rewrite of [Breeze Core](https://github.com/monikapurpl3/breeze-core) —
-a LAN-first REST API and web panel for Midea air conditioners — in **Rust**, with
-**Zig as the cross-linker**. It ships as **v4.0.0** and must be a **drop-in
-replacement**: an existing installation is pointed at it and must keep working,
-with the same store files, the same environment variables, and no re-pairing.
+**Breeze Core v5**: a server for Midea air conditioners that needs nobody's
+cloud, with a web UI, a command line, and everything the
+[Breeze app](https://github.com/monikapurpl3/breeze) is made of except its
+screens. Rust throughout; the web UI is Dioxus, compiled to WebAssembly.
 
-The Python implementation stays in production until this is deployed. It is
-also the reference: when in doubt about behaviour, read `../breeze-core` rather
-than inventing an answer.
+It is a new codebase, not 4.x tidied up. Two documents come before this one:
 
-**Why:** Python packages are 25 MB and 65 MB resident, which is what makes
-riscv64/s390x/ppc64le frozen proof-of-concept tiers and an 8–16 MB OpenWrt router
-impossible. The native binary is **1,325 KB**, or **2,519 KB** with the cloud
-pairing feature (which is 1.2 MB of TLS -- see below).
+- [DESIGN-v5.md](DESIGN-v5.md): what it is for, how it is built and why, the
+  v3 login down to its bytes.
+- [FINDINGS-v5.md](FINDINGS-v5.md): everything that was measured. **Add to it**
+  whenever something is measured or a surprise explains itself. No room names,
+  hosts or addresses in it: this repository is public.
 
-## Architecture
+**Ports.** 5.0.0 is for Linux and Windows, on x86 and ARM. Everything else
+4.4.0 ran on (macOS, the BSDs, OPNsense, OpenWrt, Termux, RISC-V, POWER, ...)
+stays at 4.4.0 until 5.0.1. Do not build those for a 5.0.x before then. 4.x's
+code is at the tag `v4.4.0`.
 
-Seven crates, each depending only on those above it. The layering is the point: the
-protocol knows nothing about sockets, and the transport knows nothing about
-appliances.
+## The crates
 
-| crate | owns | knows about |
-|---|---|---|
-| `breeze-proto` | framing, crypto, discovery, AC commands | bytes only — **no sockets** |
-| `breeze-device` | connections, retries, per-unit locking | sockets, `breeze-proto` |
-| `breeze-store` | the four JSON store files | serde only |
-| `breeze-auth` | API key, v1 bearer, v2 Ed25519 | `breeze-store` — **no HTTP** |
-| `breeze-http` | routes, guards, response shapes, the SSE stream, the panel | all of the above |
-| `breeze-cloud` | one cloud round-trip for a V3 token | HTTPS -- **optional**, off in a no-TLS build |
-| `breeze-core` | the binary | `breeze-http` |
+| crate | is |
+|---|---|
+| `breeze-unit` | one air conditioner: wire format, connection (a state machine without I/O or a clock), the task that runs it, discovery |
+| `breeze-login` | v3 logins for both ends: keys, pairing, sessions. No I/O, no clock |
+| `breeze-api` | what server and clients say to each other: shapes, and the rules they keep |
+| `breeze-core` | the server and the command line (`src/cli/`); the package that is released |
+| `breeze-client` | a client: pairing, logging in, asking, listening. Native and in a browser |
+| `breeze-midea` | the one thing only Midea can give: a unit's token and key |
+| `breeze-words` | every sentence a person reads, in seven languages |
+| `breeze-web` | the web UI |
+| `breeze-app` | the Android app without its screens: `Action` in, `Screen` out |
+| `breeze-proto` | 4.x's protocol code, **for tests only**: the outside opinion on `breeze-unit`, and what the pretend unit in the tests speaks |
 
-The protocol itself is four layers wrapped one inside the next:
-
-```
-┌ lan     0x8370 session (V3 only) — AES-256-CBC + SHA-256
-│ ┌ packet  0x5A5A V2 packet      — AES-128-ECB + MD5
-│ │ ┌ frame   0xAA appliance frame — checksum
-│ │ │ ┌ ac      command / state payload — CRC-8
-```
-
-Keeping `breeze-proto` and `breeze-auth` free of I/O is what makes them testable
-without hardware or a network. Do not add a socket to either.
-
-### Two things inside `breeze-http` that break its own patterns
-
-**The SSE stream does not return a `Reply`** (`stream.rs`). Every other route
-builds a complete body and hands it to `respond()`; an event stream never ends,
-so it cannot. `resolve()` returns a `Resolved::Stream` instead of a handler, the
-worker calls `hijack()`, and that takes the connection over: `into_writer()`,
-hand-written status line and headers, chunked frames flushed one at a time. Two
-consequences that are easy to undo by accident — it runs on its **own** thread,
-because eight open streams would otherwise consume the whole fixed worker pool;
-and its headers come from `respond::SECURITY_HEADERS` rather than being typed out
-again, so a header added for every other route reaches this one too.
-
-**The panel is compiled in** (`panel.rs`, generated by `build.rs` from
-`static/`). The reference mounts a directory; embedding it is what makes the
-deliverable one file you can `scp` to a router, and it removes path traversal as
-a category — there is no filesystem behind the lookup. It is matched **last**,
-after every `/api/*` route has failed, and needs no credentials, both as the
-reference does it: the page prompts for the API key itself. Adding a file to
-`static/` is enough; the table regenerates.
+The server is one thread (tokio, current-thread) and has no locks: units,
+connections and timers are tasks. Never block in it, and never hold a
+`RefCell` borrow across an `.await`.
 
 ## Commands
 
 ```bash
-cargo test --workspace                                   # no hardware needed
-cargo clippy --all-targets --workspace -- -D warnings    # CI gate
+crates/breeze-web/build.sh          # the web UI, into dist/: BEFORE the server, which contains it
+cargo nextest run --workspace       # or cargo test; no hardware, no network
+cargo clippy --workspace --all-targets -- -D warnings
+cargo clippy -p breeze-web --target wasm32-unknown-unknown -- -D warnings
 cargo fmt --all --check
 
-# Cross-compile. zig supplies libc and the linker for every target.
-cargo +nightly zigbuild --release --target x86_64-unknown-linux-musl --workspace
-
-# Run against a real deployment, on a spare port so the Python service keeps 8420
-AC_CONFIG=./config.json BREEZE_PORT=8421 cargo run -p breeze-core
-
-# The acceptance test: the project's own diagnostic, pointed at this server
-breeze-core diag --base-url http://127.0.0.1:8421 --auto
+# A server of your own, nowhere near an installed one
+BREEZE_HOME=./v5 BREEZE_FROM=./v4 BREEZE_PORT=8421 cargo run -p breeze-core -- serve
 ```
 
-Toolchain: **nightly** (needed for `-Zbuild-std` on tier-3 targets), **Zig
-0.16.0 pinned** in CI, and `cargo-zigbuild`.
+`dist/` is not in git. A server built without it works and says it has no web
+UI. The words of the app are generated from `breeze-words`:
+`cargo run -p breeze-words --example android -- <the app's res folder>`.
 
-## The one rule that has caught every real bug
+**Never** point a test server at somebody's real household, and bind tests to
+127.0.0.1. `breeze-core pair` and every scan look at the real network.
+`packaging/test/verify-household.sh` does all of that in containers, with units
+by [breeze-mock](https://github.com/monikapurpl3/breeze-mock).
 
-**Verify against something external, never against your own fixtures.** Fixtures
-test your understanding; only an outside reference tests the code. Everything
-found so far came from an external check, and nothing was found by a test written
-from the same reading as the code:
+## The rule that has caught every real bug
 
-- the swing axis was transposed — caught by diffing live output against the Python service;
-- the V3 session key is 32 bytes (AES-256, not 128) — caught by real hardware refusing every handshake;
-- `Program.id` serialises **last** — caught by round-tripping pydantic's own bytes;
-- serde_json's default float parser is off by 1 ULP — caught by the real `devices.json`, not by my fixtures, which passed;
-- `/api/units/state` is an envelope, not an array — caught by `breeze-core diag`;
-- a schedule normalises its `days` (`sorted(set(...))`) and a curve upper-cases its
-  `operational_mode` *before* being stored, so skipping either writes different
-  bytes for the same request — caught by diffing what two servers wrote;
-- Python's `round()` is banker's rounding and Rust's `f64::round` is not, so every exact
-  midpoint a temperature curve produces landed half a degree apart — caught by
-  running the reference `curve_setpoint` over 4,300 samples and diffing;
-- `serde_json`'s `Value` sorts object keys, so every unit state, batch reply and
-  SSE frame came out `eco, fan_speed, id, …` where the reference sends
-  `id, name, ip, …` — caught by diffing the two servers' raw bytes rather than
-  their parsed objects;
-- `/api/auth/whoami` re-verified the request inside the route, spending the v2
-  nonce a second time and rejecting **every Ed25519 client** as a replay — caught
-  by writing a client that actually signs; a bearer token exercises none of that
-  path;
-- `last_used` was written as `null` at enrolment and never touched again, so
-  `whoami` reported a device as never seen while answering its own request —
-  caught by diffing whoami against the reference;
-- the unknown-unit 404 said `unknown unit` where the reference says
-  `Unknown unit '999'`, quoting the id a person then sees — caught the same way;
-- `fan_speeds` in a capability response is a list of enum **names**
-  (`["LOW","MEDIUM",…]`), not the numbers `POST /control` takes — caught by
-  diffing the endpoint against the reference on all three real units;
-- broadcast discovery finds nothing on the maintainer's server while unicast
-  finds everything, because a reply to a broadcast matches no conntrack entry —
-  caught by priming one entry and watching exactly one unit appear;
-- msmart's `discover_single` asks **Midea's cloud** for a V3 token as part of
-  probing a LAN address, and that call now fails outright, so the reference
-  cannot add a unit by address at all — caught by sending the same request to
-  both servers and reading the traceback;
-- a store save renames a fresh file into place, and the writer owns that file,
-  so the documented `sudo breeze-core pair` and `sudo breeze-core fetch` left
-  config.json `root:root 640` and the packaged service (`User=breeze`) could not
-  read it at its next start (on a fresh install, at its first). Breeze Core
-  writes in place, which keeps the owner without trying — caught by running
-  `pair` as root in a container against a breeze-mock unit, then starting
-  `serve` as `breeze`. The unit test for it proves something only as root, and
-  CI runs as a user.
+**Verify against something external, never against your own fixtures.** A test
+written from the same reading as the code tests the reading. What has caught
+things so far: 4.x's independent protocol code, OpenSSL and argon2 in Python
+for the cryptography (`breeze-login/tests/reference.py`), a real 4.4.0 with a
+real household folder, the real packages of the last release, a real systemd,
+a real Windows service, a browser, an emulator with the last released app, and
+real units. The same evening's examples: an upgraded Windows service still
+named 4.x's folder in 4.x's way and would have started empty; the wizard set
+up proxies the app cannot use; a closed pipe crashed the command line.
 
-So: msmart's test vectors for the protocol, pydantic-generated fixtures for the
-stores, Python-generated signatures for auth, and `diag` for the HTTP surface.
+## What must not change by accident
 
-### Read the reference from `M:\breeze-core`, nowhere else
+**The wire is what 4.x's was**, wherever a client can see it:
 
-The Python project lives at **`M:\breeze-core`** on the maintainer's Dev Drive:
-the tree 3.2.0 was built from. One stale copy remains and looks plausible:
-`/opt/meow-ac` on the old server, with `meow-ac.service`, a dead legacy deployment. The live
-service there is `breeze-core.service` from the RPM, with its stores in
-`/etc/breeze-core` — *not* `/etc/meow-ac`. (A second stale copy,
-`~/Desktop/MEOWAC`, was deleted in October 2026.)
+- An `id` is a **string**: 48 bits, and clients put it in addresses.
+- Modes and fan speeds go by name (`"COOL"`). What is not known is
+  `"UNKNOWN"`, never the first of the list.
+- `GET /api/units/state` is `{"states": [...], "errors": [...]}`: one unit that
+  is unplugged does not spoil the others.
+- The reason codes and `retryable` in a refusal. They exist because a phone
+  with a wrong clock once could not be told from one that was put out, and the
+  app threw its key away.
+- `features` says what this server can do, not what it is meant to.
+- No CORS header, ever: the page comes from the same server, and any other page
+  in the house must not get to drive this.
 
-This has already cost real time: the stale copies predate the `beep` field and
-the whole timers feature, and the stale `/etc/meow-ac/programs.json` has no
-`beep` key. Reading those, it looks exactly like the native port invented a
-field and broke byte-compatibility — a convincing bug that does not exist.
-**Before trusting any Python file as the reference, `md5sum` it against
-`M:\breeze-core`.**
+**Two formats are frozen**, each with a known answer in a test that something
+else worked out first: v3's messages (DESIGN-v5.md has the bytes) and the
+backup file (`cli/backup.rs`; format 1, which 4.4.0 wrote too and which is
+opened for ever). If such a test fails, the change is wrong, not the test.
 
-## Conventions and gotchas specific to this repo
+**4.x's folder is read once and never written.** Installing 4.4.0 again is all
+it takes to go back, and that has to stay true.
 
-### Wire contract — three unchanged clients depend on it
+**Logins.** The old ones (v1, v2) are `legacy.rs` and the switch
+`BREEZE_LEGACY`; the default lets them move to v3 for 30 days and do nothing
+else. Never make them do more by default. A nonce or a counter is spent only
+after the signature was good. Only a proxy on this same machine is believed
+about who is asking.
 
-- **`id` is a string**, not a number. Breeze Core serialises `str(unit.id)`; the
-  ids are 48-bit and clients put them in URLs. A JSON number is valid and breaks
-  every client.
-- **Enums serialise as names** (`"COOL"`, never `2`). Python 3.11 changed
-  `IntEnum.__str__` to render a bare int and that bit the project once.
-- **`GET /api/units/state` is an envelope**: `{"states": [...], "errors": [...]}`.
-  One unreachable unit lands in `errors` while the rest still arrive, so an
-  unplugged AC never 503s the batch.
-- An unrecognised mode or swing value becomes `"UNKNOWN"`. Never coerce to the
-  first variant — confidently wrong is worse than visibly unknown.
-- The auth **reason codes** and the `retryable` flag are wire contract. Exactly
-  `clock_skew`, `replay` and `incomplete_signature` are retryable. They exist
-  because a drifted clock once produced a 401 indistinguishable from a revoked
-  credential, so the app deleted its key and stranded users.
-- **`FEATURES` must describe reality, not ambition.** Clients feature-detect on
-  it; advertising `live_stream` before SSE exists makes every client open a
-  stream that never arrives.
-- **Never add a CORS header.** The panel is same-origin, and a permissive policy
-  would let any other LAN page drive this API. Its absence is load-bearing and
-  there is a test for it.
-- **Every panel control is a real `<button>`** with a name and a state. On/off
-  controls use `role="switch"` and `aria-checked`; a choice uses `aria-pressed`.
-  Overlays go through `dialog()` in `static/js/a11y.js`, and anything said
-  without moving focus through `announce()`. Until October 2026 the power,
-  mode, fan, eco, turbo and flap controls were clickable `<div>`s:
-  unreachable by keyboard, silent to screen readers, unnameable by voice
-  control. A blind user could not switch a unit on. Check a change with the
-  browser's accessibility tree, not by looking.
+**A unit** answers one request at a time, in about 718 ms, is deaf for half a
+second after the handshake, and hangs up after 30 s of silence. Everything in
+`breeze-unit` that waits does so because of a line in DESIGN-v5.md's table; do
+not add a wait without a measurement.
 
-### Store files must round-trip byte-identically
+**Secrets.** A Midea password is used for one login and dropped (`Zeroizing`).
+A unit's token and key never leave by the API, only whether there are any.
+Never test `fetch` with somebody's real account.
 
-A migration nobody can reverse is not trustworthy. `cargo test -p breeze-store`
-compares **bytes**, not values, against fixtures generated by Breeze Core's own
-pydantic models.
+## The web UI and the app
 
-- **`serde_json` needs the `float_roundtrip` feature.** Its default parser is off
-  by one ULP, and `devices.json` stores every timestamp as a float. Without it
-  the server rewrites the file on every save.
-- `None` serialises as an explicit `null`, never skipped.
-- 2-space indent, **no trailing newline** (`model_dump_json(indent=2)` +
-  `write_text`).
-- `Program.id` comes last, because pydantic appends subclass fields.
-- `config.json` is mode **640** so the admin CLIs work without `sudo` (2.4.3
-  changed it from 600 for exactly that reason); the other three are 600.
-- **Owners are kept.** `save` gives a replaced file back to its owner and a new
-  one to its directory's, before the rename. Root running a CLI is the normal
-  case, not a misuse: the docs say `sudo breeze-core pair`.
+- The look: `static/breeze.css`; everything's colour comes from `--seed`.
+- Every control is a real one (`<button>`, `<input>`), with a name and a state,
+  reachable by keyboard and said by a screen reader. Check with the browser's
+  accessibility tree, not by looking.
+- No sentence outside `breeze-words`. A message that lacks a language does not
+  build. Arguments are in the alphabetical order of their names.
+- What the household was is shown at once, and what it is a moment later.
 
-### Backups are a frozen format; the state log reads through the poller
+## Style
 
-- `breeze-core backup` writes format 1 of the file `cli/backup.rs` documents:
-  an Argon2id cost, salt and nonce in a 50-byte header that is AES-256-GCM's
-  associated data. `the_format_does_not_drift` pins a known answer that
-  argon2-cffi and OpenSSL produced first. If it ever fails, the change broke
-  every backup already made: give the new layout format 2 and keep opening 1.
-- `restore` writes each file's **exact bytes** through
-  `breeze_store::save_text`, never a re-serialised value, for the same reason
-  the store round-trips byte for byte.
-- The state log (`BREEZE_STATE_LOG`, `state_log.rs`) samples through
-  `stream::poll_one`, so a logged reading also feeds the history and any open
-  stream. A second, private read path would read every unit twice.
-
-### Protocol traps
-
-- **Key sizes differ per layer.** The packet layer uses a fixed 16-byte key
-  (AES-128-ECB); a V3 session uses the device's 32-byte cloud key
-  (AES-256-CBC, zero IV).
-- **A unit ignores its first request after a handshake.** Wait
-  `lan::POST_HANDSHAKE_SETTLE_MS` (~1 s) or every command times out looking
-  exactly like an unreachable unit.
-- `SwingMode` is **`HORIZONTAL = 0x3`, `VERTICAL = 0xC`**. Easy to transpose,
-  invisible in review.
-- Discovery and packet parsing read bytes straight off a network. Every parser
-  has a truncation-fuzz test; keep it that way.
-
-### Auth ordering is load-bearing
-
-- **Verify the signature before spending the nonce.** Otherwise anyone can burn a
-  victim's next nonce with a forged request and lock out the real client.
-- **Check the clock before the signature**, so a drifted phone gets `clock_skew`
-  with the server's own time and can re-sign, rather than a bare rejection.
-- A device is pinned to its scheme: a v2 device cannot fall back to a bearer
-  token, a v1 device cannot present a signature. No silent downgrade.
-
-### Rust-specific
-
-- **`env!("CARGO_PKG_VERSION")` inside a library reads the *library's* manifest.**
-  `/api/version` advertised `0.1.0` because of this; the binary passes its own
-  version into `AppState`.
-- **Do not derive `PartialEq` on an enum holding a function pointer** — it
-  compares addresses. Match on the variant in tests instead.
-- The batch route must **fan out**, one thread per unit. Per-unit locks exist for
-  exactly that; serially it measured 5.4 s against Python's 1.8 s.
-- Blocking I/O and `tiny_http`, deliberately. A request spends ~1.8 s waiting on
-  a LAN round-trip and there are a handful of clients, so an async runtime would
-  cost ~1 MB of binary and buy nothing.
-
-## Deliberately not implemented
-
-- **The commercial-appliance class (`0xCC`).** Not for want of hardware — the
-  criterion is *verifiability*. An s390x build is checkable under emulation and
-  fails in CI; a `0xCC` implementation could only be checked against msmart's
-  vectors and would fail silently in someone's building. The architecture keeps
-  the door open: outside tests only `frame::DeviceType` and the `ac` module know
-  what an appliance is.
-- **V1 devices** (XML discovery, separate TCP query).
-- **Anything that needs Midea's cloud.** Discovery here is LAN-only: a unit
-  supplies its id, address, port and type, and that is enough to add it. A
-  brand-new V3 unit added by address is recorded with
-  `has_v3_credentials: false` and cannot be driven until credentials are
-  supplied — typed in, or got with `breeze-core fetch` (4.3.0+), which is
-  opt-in and the only part that talks to Midea. That split is also why this
-  server can add a unit at all while the reference cannot: its probe asks the
-  cloud for a token first, and that call fails.
-
-Everything the reference advertises is otherwise implemented; `FEATURES` is
-compared against its list, member for member, by a test.
-
-## Getting a V3 unit's credentials, and why it is like this
-
-A V3 unit answers nothing without a `token` and `key`. They cannot be derived,
-and the unit will not reveal them — a bare `0x5A5A` packet to a real unit here
-drew no reply at all, and the V3 handshake proves knowledge of the key without
-transmitting it. Only Midea issues them, and Midea has been shutting that down.
-All of this is measured, not assumed:
-
-| what was tried | result |
-|---|---|
-| broadcast discovery | finds nothing here; the reply is unicast and gets dropped (see `breeze-device::scan`) |
-| bare V2 packet to a V3 unit | no reply. There is no downgrade path |
-| MSmartHome cloud (`mp-prod.appsmb.com`, app 1010), shared account | `3004 value is illegal`; adding msmart PR #288's `applianceCodes` field turns it into `3201 You have no permissions` |
-| NetHome Plus (`mapp.appsmb.com`, app 1017), shared account | logs in, then `9999 system error` for every udpid, both byte orders, with and without `applianceCodes` |
-| the same, with a udpid of `""` or `"hello"` | *identical* error, which is how we know the account is being refused rather than the format |
-
-So tokens are issued **only to the account the unit is paired with**. A shared
-account gets nothing anywhere. As of October 2026, MSmartHome and Meiju still
-issue to the paired account. NetHome Plus logs in and then answers `9999` for
-everyone, owners included, since about August 2026. `breeze-cloud` implements
-all three:
-
-- `smarthome.rs`: route lookup, `loginId`, `/mj/user/login`, `getToken` with
-  `applianceCodes`.
-- `meiju.rs`: v2 `getToken` with `homegroupId`.
-- `nethome.rs`: the old flow, kept in case it comes back.
-
-`breeze-core fetch` (`cli/fetch.rs`) is the guided front end. It asks which
-cloud *knows* the account through the `loginId` lookup, which takes no
-password, so the password only ever goes to a cloud that has the account.
-Meiju's `1006` means "no such account". A NetHome Plus user is told how to move
-the unit to MSmartHome, not handed an error code. Never test it with the
-maintainer's real Midea credentials: `mock_cloud.rs` is what the tests use.
-
-**The durable path is holding the credentials.** `POST /api/units` takes a
-`token` and `key` directly, and `config.json` is the backup. When Midea finishes
-turning the API off, that keeps working and the cloud path stops. Say so in the
-docs before somebody discovers it the hard way.
-
-### The `cloud` feature
-
-TLS is **1.2 MB** — more than the rest of the server put together (1,325 KB
-without it, 2,519 KB with). So it is a default-on cargo feature:
-
-```bash
-cargo build --release                        # 2.5 MB, cloud pairing included
-cargo build --release --no-default-features  # 1.3 MB, for a router
-```
-
-A build without it answers `501` to a request carrying cloud credentials rather
-than storing a unit it cannot drive. `ring` cross-compiles fine under zig for
-x86_64-musl and riscv64, so the feature is not a portability problem — only a
-size one.
-
-### Rules for anything touching those credentials
-
-- A password is **borrowed, never kept**: used for one exchange, and
-  `Credentials` scrubs itself on drop and refuses to print. Verified by a test,
-  and by grepping the server log after a real request.
-- A `token`/`key` never comes back out of the API. `has_v3_credentials` is a
-  boolean, and that is the whole of what a client is told.
-- The cloud is asked *after* discovery, keyed by the id the **unit** reported —
-  never the address a caller guessed.
-
-## Known deliberate divergences
-
-Two places where this server does not match the reference. Both are recorded here
-so nobody "fixes" them by accident or, worse, meets them in a bug report. Every
-*other* difference found so far turned out to be a defect and got fixed. They
-were found by running this server and 3.2.0 side by side and diffing every
-endpoint; the Python tools that did it were removed after 4.3.0, and git
-history has them.
-
-**Validation errors are a flat message, not pydantic's error list.** FastAPI
-answers a bad request body with `{"detail": [{"type", "loc", "msg", "input",
-"ctx"}, ...]}`; this server answers `{"detail": "name must not be empty"}`. The
-status code (422) and *which* inputs get rejected are identical — verified across
-17 rejection cases. Nothing consumes the list shape: the Android app falls back
-to `detail.toString()`, the web UI reads only the structured *auth*-rejection
-fields (`error`, `retryable`, `server_time`), and `diag` checks the code alone.
-Reproducing pydantic's objects faithfully would mean guessing `loc` paths for a
-body nobody parses.
-
-**Concurrent SSE streams are capped at 64.** The reference is async and can
-afford not to care; here each stream is an OS thread, so a client that reconnects
-without closing would grow threads without limit. The 65th gets a 503 whose
-`detail` says so. Far above any household, far below anything that hurts.
-
-Two things that *look* like divergences and are not. `beep` on a control request:
-the reference has it, and only the stale copies of the Python don't (see above).
-Alphabetised JSON keys: that one was real, and `preserve_order` fixed it for
-−1 KB of binary.
+Short modules, each with a paragraph on top that says what it is for. Comments
+say why, not what. Names are ordinary words. Messages to a person say what
+happened and what to do about it, without jargon, and never blame them.
 
 ## Release machinery: not in this repository
 
@@ -377,13 +136,12 @@ The scripts that build, sign, verify and publish the packages, and the setup
 of the host that serves them, are kept out of this public repository. They
 live in this working tree, tracked by a local-only repository
 (`M:\breeze-release.git`; `git rel status`, `git rel commit`), with their
-notes in `release/PRIVATE.md` -- read that before any packaging or release
-work. A local pre-commit hook refuses to commit them here; never `git add -f`
-them, and never `git clean -x` this tree, which would delete them.
+notes in `release/PRIVATE.md`: read that before any packaging or release work.
+A local pre-commit hook refuses to commit them here; never `git add -f` them,
+and never `git clean -x` this tree, which would delete them.
 
 What stays public is everything that ends up on a user's machine (service
 files, package install scripts and recipes, the OPNsense plugin, the Windows
-installer, the Dockerfiles, `site/migrate.sh`), plus `build-binaries.sh` and
-what it needs for the macOS workflow, and `packaging/windows/wingup/` in full:
-WinGUp is GPL-3.0, so its patch and build script are the corresponding source
-for the updater the installer ships.
+installer, the Dockerfiles, `site/migrate.sh`), plus `build-binaries.sh`, and
+`packaging/windows/wingup/` in full: WinGUp is GPL-3.0, so its patch and build
+script are the corresponding source for the updater the installer ships.

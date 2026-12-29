@@ -2,11 +2,11 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: [main, v5]
   pull_request:
   workflow_dispatch:
 
-# Read-only by default; nothing here needs to write to the repo.
+# Read-only: nothing here needs to write to the repository.
 permissions:
   contents: read
 
@@ -16,93 +16,90 @@ env:
   CARGO_NET_RETRY: 2
 
 jobs:
-  test:
-    name: test, clippy, fmt
+  # The web UI is part of the program, so it is built first, once, and every
+  # other job compiles it in.
+  web:
+    name: the web UI
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: wasm32-unknown-unknown
+          components: clippy
+      - uses: Swatinem/rust-cache@v2
+      - uses: taiki-e/install-action@v2
+        with:
+          tool: cargo-binstall
+      - name: the tools it takes
+        run: |
+          cargo binstall -y "wasm-bindgen-cli@$(grep -A1 'name = "wasm-bindgen"' Cargo.lock | sed -n 's/version = "\(.*\)"/\1/p')"
+          sudo apt-get -qq update && sudo apt-get -qq install -y brotli
+          # Ubuntu's own is years old, and this one is what the release uses.
+          curl -fsSL https://github.com/WebAssembly/binaryen/releases/download/version_133/binaryen-version_133-x86_64-linux.tar.gz | tar -xz -C "$HOME"
+          echo "$HOME/binaryen-version_133/bin" >> "$GITHUB_PATH"
+      - run: cargo clippy -p breeze-web --target wasm32-unknown-unknown -- -D warnings
+      - run: crates/breeze-web/build.sh
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dist
+          path: crates/breeze-web/dist
+          retention-days: 3
+
+  test:
+    name: test, clippy (${{ matrix.os }})
+    needs: web
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, ubuntu-24.04-arm, windows-latest]
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           components: clippy, rustfmt
       - uses: Swatinem/rust-cache@v2
-      # The protocol layer is pure codec, so the whole suite runs without
-      # hardware or a network. If that ever stops being true, this job is the
-      # thing that will notice.
-      - run: cargo test --all-features --workspace
-      - run: cargo clippy --all-targets --workspace -- -D warnings
+      - uses: actions/download-artifact@v4
+        with:
+          name: dist
+          path: crates/breeze-web/dist
+      # No hardware and no network: the units in the tests are pretended ones.
+      - run: cargo test --workspace
+      - run: cargo clippy --workspace --all-targets -- -D warnings
       - run: cargo fmt --all --check
+        if: matrix.os == 'ubuntu-latest'
 
-  cross:
-    name: cross-compile (${{ matrix.target }})
+  static:
+    name: one static file (${{ matrix.target }})
+    needs: web
     runs-on: ubuntu-latest
     strategy:
       fail-fast: false
       matrix:
-        # The architectures the Python build could not reach cheaply. Each one is
-        # a plain library build; linking a binary comes with the server crate.
-        target:
-          - x86_64-unknown-linux-musl
-          - aarch64-unknown-linux-musl
-          - armv7-unknown-linux-musleabihf
-          - s390x-unknown-linux-gnu
-          - riscv64gc-unknown-linux-gnu
-          - powerpc64le-unknown-linux-gnu
+        target: [x86_64-unknown-linux-musl, aarch64-unknown-linux-musl]
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v5
       - uses: dtolnay/rust-toolchain@stable
         with:
           targets: ${{ matrix.target }}
-      # v1 predates Zig renaming its release artifacts (arch before OS, and
-      # under /download/ rather than /builds/), so it resolved "latest" to 0.16.0
-      # and then 404'd on every mirror. Pin the version too, so CI builds with
-      # the same Zig as the developer machine instead of drifting.
+      # The version the releases are built with.
       - uses: mlugg/setup-zig@v2
         with:
           version: 0.16.0
       - uses: Swatinem/rust-cache@v2
         with:
           key: ${{ matrix.target }}
-      # Zig supplies libc and the linker for every target, which is why this
-      # matrix needs no per-architecture toolchain.
-      - run: cargo install cargo-zigbuild --locked
-      - run: cargo zigbuild --release --target ${{ matrix.target }} --workspace
-
-  android:
-    name: Android (${{ matrix.target }})
-    runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        # The Termux packages. Zig cannot link these (it ships no bionic); the
-        # runner image carries an NDK, whose clang is the linker and ring's C
-        # compiler. The NDK names 32-bit ARM armv7a, Rust armv7.
-        include:
-          - target: aarch64-linux-android
-            clang: aarch64-linux-android24-clang
-          - target: armv7-linux-androideabi
-            clang: armv7a-linux-androideabi24-clang
-          - target: x86_64-linux-android
-            clang: x86_64-linux-android24-clang
-    steps:
-      - uses: actions/checkout@v4
-      - uses: dtolnay/rust-toolchain@stable
+      - uses: taiki-e/install-action@v2
         with:
-          targets: ${{ matrix.target }}
-          components: clippy
-      - uses: Swatinem/rust-cache@v2
+          tool: cargo-zigbuild
+      - uses: actions/download-artifact@v4
         with:
-          key: ${{ matrix.target }}
-      # Clippy too, not only the build: the Android-only code is behind
-      # cfg(target_os = "android"), which the Linux jobs never compile.
-      - name: build and clippy with the runner's NDK
-        env:
-          TARGET: ${{ matrix.target }}
-          CLANG: ${{ matrix.clang }}
+          name: dist
+          path: crates/breeze-web/dist
+      - run: cargo zigbuild --release -p breeze-core --target ${{ matrix.target }}
+      - name: it is static, and it runs
         run: |
-          ndk="${ANDROID_NDK_LATEST_HOME:-$ANDROID_NDK_HOME}"
-          bin="$ndk/toolchains/llvm/prebuilt/linux-x86_64/bin"
-          under="${TARGET//-/_}"
-          upper="${under^^}"
-          export "CARGO_TARGET_${upper}_LINKER=$bin/$CLANG" "CC_${under}=$bin/$CLANG" "AR_${under}=$bin/llvm-ar"
-          cargo build --release --locked --target "$TARGET" -p breeze-core
-          cargo clippy --all-targets --workspace --target "$TARGET" -- -D warnings
+          bin=target/${{ matrix.target }}/release/breeze-core
+          file "$bin" | tee /dev/stderr | grep -q "statically linked"
+          case ${{ matrix.target }} in x86_64*) "$bin" --version ;; esac
