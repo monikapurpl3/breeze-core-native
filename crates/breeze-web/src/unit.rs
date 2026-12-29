@@ -545,7 +545,7 @@ fn draw(samples: &[Sample], now: i64) -> Option<Drawing> {
     };
     Some(Drawing {
         room: line(&|s| real(s.indoor_temperature).filter(|_| s.online)),
-        target: line(&|s| Some(s.target_temperature).filter(|_| s.online && s.power_state)),
+        target: line(&|s| (s.online && s.power_state).then_some(s.target_temperature)),
         low: cold,
         high: warm,
     })
