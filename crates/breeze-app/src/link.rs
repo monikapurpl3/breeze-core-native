@@ -127,7 +127,11 @@ async fn enter(login: &Login) -> Result<(Client, Option<Login>)> {
     };
     let me = Identity::new();
     for u in urls {
-        match upgrade(&encrypted(u), api_key, &old, &me).await {
+        let new = tokio::select! {
+            r = async { upgrade(&encrypted(u), api_key, &old, &me).await } => r,
+            () = four(std::slice::from_ref(u), api_key) => break,
+        };
+        match new {
             Ok(mut profile) => {
                 for more in urls.iter().map(|u| encrypted(u)) {
                     if !profile.urls.contains(&more) {
@@ -197,7 +201,7 @@ async fn pair_somehow(
     for w in ways.iter().filter(|w| w.starts_with("https://")) {
         let tried = tokio::select! {
             r = pair(w, key, label, &me) => r,
-            () = plain(&ways, key) => Err(Error::Unreachable("it does not encrypt".into())),
+            () = four(&ways, key) => Err(Error::Unreachable("it does not encrypt".into())),
         };
         match tried {
             Ok(p) => {
@@ -227,17 +231,17 @@ async fn pair_somehow(
     Err(wrong.unwrap_or_else(|| Error::Unreachable("no address".into())))
 }
 
-/// Ends once somebody at one of the `http://` addresses has said that all is
-/// well. A 4.x server at home lets an encrypted greeting hang, and nobody
-/// should have to wait until that is given up; a v5 one answers it long
-/// before, and says no such thing to whoever does not encrypt.
-async fn plain(ways: &[String], key: &str) {
-    sleep(Duration::from_millis(1_000)).await;
+/// Ends once somebody at one of the `http://` addresses has shown to be a 4.x
+/// server, by not knowing the first word of a v3 login. One at home lets an
+/// encrypted greeting hang, and nobody should have to wait until that is
+/// given up.
+async fn four(ways: &[String], key: &str) {
     for w in ways.iter().filter(|w| w.starts_with("http://")) {
-        let nobody = Old::Token(String::new());
-        if let Ok(c) = Client::old(std::slice::from_ref(w), key, nobody)
-            && c.get::<serde_json::Value>("/api/health").await.is_ok()
-        {
+        let Ok(c) = Client::old(std::slice::from_ref(w), key, Old::Token(String::new())) else {
+            continue;
+        };
+        let hello = c.with_key(key, "POST", "/api/v3/hello", serde_json::json!({}));
+        if matches!(hello.await, Err(Error::Refused { status: 404, .. })) {
             return;
         }
     }

@@ -197,6 +197,10 @@ end nobody had to pair, type or press anything. On the way there:
   Breeze, when the server became v5 underneath it. It went on trying its old
   way in. Now it begins again from the start as soon as an old server breaks
   off or says no, and moves over without a word.
+- **Five seconds at every start**, against a 4.x server at home. The app first
+  tries whether it is a v5 one by now, and a 4.x server lets an encrypted
+  greeting hang instead of refusing it. Now it is asked at the same time, in
+  plain, for the first word of a v3 login. Whoever says 404 is a 4.x one.
 - **An app closed and opened again at once took itself for closed.** Android
   stops the old activity after it has started the new one. They have to be
   counted.

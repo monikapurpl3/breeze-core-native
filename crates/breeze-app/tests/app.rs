@@ -489,7 +489,6 @@ fn four(l: std::net::TcpListener) -> (Sender<()>, std::thread::JoinHandle<()>) {
             let unit = json!({"id": BEDROOM, "name": "Bedroom", "ip": "127.0.0.1"});
             let (status, body) = match asked.split(' ').nth(1).unwrap_or_default() {
                 "/api/units" | "/api/programs" => (200, json!([])),
-                "/api/health" => (200, json!({"status": "ok"})),
                 "/api/auth/enroll/start" => (
                     200,
                     json!({"session_id": "s", "user_code": "ABCD-EFGH", "expires_in": 60}),
@@ -526,6 +525,7 @@ fn a_server_that_becomes_v5_while_the_app_is_open() {
     let port = l.local_addr().unwrap().port();
     let (stop, thread) = four(l);
     let mut h = Held::start(dir.join("phone"));
+    let t = Instant::now();
     h.app.unlocked(Secrets::From2x(HashMap::from([
         ("profile_index".into(), r#"["x"]"#.into()),
         ("p_x_url".into(), format!("http://127.0.0.1:{port}")),
@@ -533,6 +533,8 @@ fn a_server_that_becomes_v5_while_the_app_is_open() {
         ("p_x_token".into(), "secret".into()),
     ])));
     h.until("the old one", |s| !s.stale && s.units.len() == 1);
+    let took = t.elapsed();
+    assert!(took < Duration::from_millis(1_500), "{took:?}");
     assert_eq!(h.now.servers[0].login, 1);
     drop(stop);
     thread.join().unwrap();
@@ -771,7 +773,7 @@ fn a_4x_server_at_home_by_its_address_alone() {
     h.until("a code", |s| s.stage == Stage::Pairing);
     assert_eq!(h.now.code.as_ref().unwrap().code, "ABCD-EFGH");
     let took = t.elapsed();
-    assert!(took < Duration::from_millis(2_500), "{took:?}");
+    assert!(took < Duration::from_millis(1_500), "{took:?}");
     drop(stop);
     thread.join().unwrap();
 }
