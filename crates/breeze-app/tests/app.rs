@@ -486,6 +486,8 @@ fn four(l: std::net::TcpListener) -> (Sender<()>, std::thread::JoinHandle<()>) {
                 continue;
             }
             let asked = String::from_utf8_lossy(&b[..n]).to_string();
+            // What is only to find out who it is goes without the key.
+            assert!(!asked.contains("/api/v3/") || !asked.contains(KEY));
             let unit = json!({"id": BEDROOM, "name": "Bedroom", "ip": "127.0.0.1"});
             let (status, body) = match asked.split(' ').nth(1).unwrap_or_default() {
                 "/api/units" | "/api/programs" => (200, json!([])),

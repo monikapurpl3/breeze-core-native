@@ -129,7 +129,7 @@ async fn enter(login: &Login) -> Result<(Client, Option<Login>)> {
     for u in urls {
         let new = tokio::select! {
             r = async { upgrade(&encrypted(u), api_key, &old, &me).await } => r,
-            () = four(std::slice::from_ref(u), api_key) => break,
+            () = four(std::slice::from_ref(u)) => break,
         };
         match new {
             Ok(mut profile) => {
@@ -201,7 +201,7 @@ async fn pair_somehow(
     for w in ways.iter().filter(|w| w.starts_with("https://")) {
         let tried = tokio::select! {
             r = pair(w, key, label, &me) => r,
-            () = four(&ways, key) => Err(Error::Unreachable("it does not encrypt".into())),
+            () = four(&ways) => Err(Error::Unreachable("it does not encrypt".into())),
         };
         match tried {
             Ok(p) => {
@@ -235,12 +235,12 @@ async fn pair_somehow(
 /// server, by not knowing the first word of a v3 login. One at home lets an
 /// encrypted greeting hang, and nobody should have to wait until that is
 /// given up.
-async fn four(ways: &[String], key: &str) {
+async fn four(ways: &[String]) {
     for w in ways.iter().filter(|w| w.starts_with("http://")) {
-        let Ok(c) = Client::old(std::slice::from_ref(w), key, Old::Token(String::new())) else {
+        let Ok(c) = Client::old(std::slice::from_ref(w), "", Old::Token(String::new())) else {
             continue;
         };
-        let hello = c.with_key(key, "POST", "/api/v3/hello", serde_json::json!({}));
+        let hello = c.with_key("", "POST", "/api/v3/hello", serde_json::json!({}));
         if matches!(hello.await, Err(Error::Refused { status: 404, .. })) {
             return;
         }
