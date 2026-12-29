@@ -195,7 +195,11 @@ async fn pair_somehow(
     let me = Identity::new();
     let mut wrong = None;
     for w in ways.iter().filter(|w| w.starts_with("https://")) {
-        match pair(w, key, label, &me).await {
+        let tried = tokio::select! {
+            r = pair(w, key, label, &me) => r,
+            () = plain(&ways, key) => Err(Error::Unreachable("it does not encrypt".into())),
+        };
+        match tried {
             Ok(p) => {
                 say(Heard::Code(p.code.clone(), 300));
                 while !patiently(p.approved().await)?.unwrap_or(false) {
@@ -221,6 +225,23 @@ async fn pair_somehow(
         }
     }
     Err(wrong.unwrap_or_else(|| Error::Unreachable("no address".into())))
+}
+
+/// Ends once somebody at one of the `http://` addresses has said that all is
+/// well. A 4.x server at home lets an encrypted greeting hang, and nobody
+/// should have to wait until that is given up; a v5 one answers it long
+/// before, and says no such thing to whoever does not encrypt.
+async fn plain(ways: &[String], key: &str) {
+    sleep(Duration::from_millis(1_000)).await;
+    for w in ways.iter().filter(|w| w.starts_with("http://")) {
+        let nobody = Old::Token(String::new());
+        if let Ok(c) = Client::old(std::slice::from_ref(w), key, nobody)
+            && c.get::<serde_json::Value>("/api/health").await.is_ok()
+        {
+            return;
+        }
+    }
+    std::future::pending().await
 }
 
 async fn pair_with_4x(

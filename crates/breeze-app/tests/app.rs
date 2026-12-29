@@ -480,10 +480,20 @@ fn four(l: std::net::TcpListener) -> (Sender<()>, std::thread::JoinHandle<()>) {
             c.set_nonblocking(false).unwrap();
             let mut b = [0; 4096];
             let n = c.read(&mut b).unwrap_or(0);
+            if b[0] == 0x16 {
+                // An encrypted greeting: it waits for the rest of the line.
+                open.push(c);
+                continue;
+            }
             let asked = String::from_utf8_lossy(&b[..n]).to_string();
             let unit = json!({"id": BEDROOM, "name": "Bedroom", "ip": "127.0.0.1"});
             let (status, body) = match asked.split(' ').nth(1).unwrap_or_default() {
                 "/api/units" | "/api/programs" => (200, json!([])),
+                "/api/health" => (200, json!({"status": "ok"})),
+                "/api/auth/enroll/start" => (
+                    200,
+                    json!({"session_id": "s", "user_code": "ABCD-EFGH", "expires_in": 60}),
+                ),
                 "/api/units/state" => (200, json!({"states": [], "errors": [unit]})),
                 p if p.starts_with("/api/timers") => (200, json!([])),
                 "/api/units/stream" => {
@@ -742,4 +752,26 @@ fn what_is_only_asked_for_when_somebody_looks() {
 
     h.app.act(Action::Done);
     h.until("forgotten", |s| s.asked == Default::default());
+}
+
+#[test]
+fn a_4x_server_at_home_by_its_address_alone() {
+    let dir = Folder::new();
+    let l = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = l.local_addr().unwrap().port();
+    let (stop, thread) = four(l);
+    let mut h = Held::start(dir.join("phone"));
+    h.app.unlocked(Secrets::Nothing);
+    let t = Instant::now();
+    h.app.act(Action::Pair {
+        url: format!("127.0.0.1:{port}"),
+        key: KEY.into(),
+        label: String::new(),
+    });
+    h.until("a code", |s| s.stage == Stage::Pairing);
+    assert_eq!(h.now.code.as_ref().unwrap().code, "ABCD-EFGH");
+    let took = t.elapsed();
+    assert!(took < Duration::from_millis(2_500), "{took:?}");
+    drop(stop);
+    thread.join().unwrap();
 }
