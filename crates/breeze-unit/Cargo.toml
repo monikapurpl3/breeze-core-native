@@ -1,0 +1,19 @@
+[package]
+name = "breeze-unit"
+version = "5.0.0-alpha.0"
+description = "One air conditioner: its wire format, its connection, and what it is doing now"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+aes = "0.9"
+md-5 = "0.11"
+sha2 = "0.11"
+tokio = { version = "1", features = ["net", "rt", "time", "sync", "macros", "io-util"] }
+
+[dev-dependencies]
+# 4.x's codec, as the reference this one is checked against byte for byte.
+# Goes when 4.x's crates do.
+breeze-proto = { path = "../breeze-proto" }
+serde_json = "1"
