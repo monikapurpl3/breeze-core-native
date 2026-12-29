@@ -244,7 +244,7 @@ impl World {
     fn done(&self, ticket: u64, from: Ms) -> Option<Ms> {
         self.log
             .iter()
-            .find(|(_, e)| matches!(e, Event::Done(t) if *t >= ticket))
+            .find(|(_, e)| matches!(e, Event::Done(t, _) if *t >= ticket))
             .map(|(t, _)| t - from)
     }
     fn state(&self) -> State {
@@ -374,7 +374,7 @@ fn a_late_answer_is_not_taken_for_the_answer_to_a_change() {
         .log
         .iter()
         .rev()
-        .find(|(_, e)| matches!(e, Event::Done(_)))
+        .find(|(_, e)| matches!(e, Event::Done(..)))
         .unwrap()
         .0;
     let State { setting, .. } = w
@@ -552,7 +552,7 @@ fn chaos() {
         let ends = |t: u64| {
             w.log
                 .iter()
-                .filter(|(_, e)| matches!(e, Event::Done(u) | Event::Failed(u, _) if *u >= t))
+                .filter(|(_, e)| matches!(e, Event::Done(u, _) | Event::Failed(u, _) if *u >= t))
                 .count()
         };
         assert!(

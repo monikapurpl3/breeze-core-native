@@ -76,8 +76,15 @@ async fn main() {
         let t = Instant::now();
         let got = unit.change(to(other)).await.unwrap();
         println!("{what:<32} {}", ms(t));
-        assert_eq!(got.setting.target_half, other);
-        assert_eq!(unit.change(to(was.target_half)).await.unwrap().setting, was);
+        assert_eq!(got.state.setting.target_half, other);
+        assert_eq!(
+            unit.change(to(was.target_half))
+                .await
+                .unwrap()
+                .state
+                .setting,
+            was
+        );
     }
     let t = Instant::now();
     let all = (0..10).map(|i| {
@@ -94,7 +101,14 @@ async fn main() {
         last = Some(t.await.unwrap());
     }
     println!("a slider, ten steps in 0.54 s:   {}", ms(t));
-    assert_eq!(last.unwrap().setting.target_half, other);
-    assert_eq!(unit.change(to(was.target_half)).await.unwrap().setting, was);
+    assert_eq!(last.unwrap().state.setting.target_half, other);
+    assert_eq!(
+        unit.change(to(was.target_half))
+            .await
+            .unwrap()
+            .state
+            .setting,
+        was
+    );
     println!("left exactly as it was");
 }

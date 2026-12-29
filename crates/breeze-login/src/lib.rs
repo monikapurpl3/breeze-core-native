@@ -52,3 +52,28 @@ fn take<'a, const N: usize>(b: &mut &'a [u8]) -> Option<&'a [u8; N]> {
     *b = rest;
     Some(head)
 }
+
+/// Lower-case hex, the way ids are written.
+pub fn hex(b: &[u8]) -> String {
+    b.iter()
+        .flat_map(|b| [b >> 4, b & 15])
+        .map(|n| char::from(b"0123456789abcdef"[usize::from(n)]))
+        .collect()
+}
+
+/// Exactly `N` bytes of lower-case hex.
+pub fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
+    let (s, mut out) = (s.as_bytes(), [0u8; N]);
+    if s.len() != N * 2 {
+        return None;
+    }
+    let digit = |c: u8| {
+        char::from(c)
+            .to_digit(16)
+            .filter(|_| !c.is_ascii_uppercase())
+    };
+    for (o, p) in out.iter_mut().zip(s.chunks(2)) {
+        *o = (digit(p[0])? << 4 | digit(p[1])?) as u8;
+    }
+    Some(out)
+}

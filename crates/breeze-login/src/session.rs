@@ -28,7 +28,7 @@ use x25519_dalek::{PublicKey, StaticSecret};
 use zeroize::Zeroizing;
 
 use crate::keys::{Id, Identity, Public, SIGNATURE_LEN};
-use crate::{Hash, hash, random, take};
+use crate::{Hash, hash, hex, random, take, unhex};
 
 const EK_LEN: usize = 1184;
 const CT_LEN: usize = 1088;
@@ -375,27 +375,4 @@ impl Gate {
     pub fn is_empty(&self) -> bool {
         self.open.is_empty()
     }
-}
-
-fn hex(b: &[u8]) -> String {
-    b.iter()
-        .flat_map(|b| [b >> 4, b & 15])
-        .map(|n| char::from(b"0123456789abcdef"[usize::from(n)]))
-        .collect()
-}
-
-fn unhex<const N: usize>(s: &str) -> Option<[u8; N]> {
-    let (s, mut out) = (s.as_bytes(), [0u8; N]);
-    if s.len() != N * 2 {
-        return None;
-    }
-    let digit = |c: u8| {
-        char::from(c)
-            .to_digit(16)
-            .filter(|_| !c.is_ascii_uppercase())
-    };
-    for (o, p) in out.iter_mut().zip(s.chunks(2)) {
-        *o = (digit(p[0])? << 4 | digit(p[1])?) as u8;
-    }
-    Some(out)
 }

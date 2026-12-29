@@ -62,6 +62,7 @@ async fn main() {
             })
             .await
             .unwrap()
+            .state
             .setting
             .target_half,
             half

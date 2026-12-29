@@ -10,7 +10,7 @@
 use std::collections::VecDeque;
 
 use crate::abilities::{self, Abilities};
-use crate::state::{Change, State};
+use crate::state::{Change, Setting, State};
 use crate::wire::{self, Ask, Fault, Session, Vendor};
 
 /// Milliseconds on a clock that only goes forward.
@@ -75,9 +75,9 @@ pub enum Trouble {
 pub enum Event {
     /// What the unit is doing, as it just said itself.
     State(State),
-    /// Every change up to this ticket is done; the state that says so follows
-    /// from the last [`Event::State`].
-    Done(Ticket),
+    /// Every change up to this ticket is done, by asking for this. What came
+    /// of it is the last [`Event::State`]: a unit does not always do it all.
+    Done(Ticket, Setting),
     /// Every change up to this ticket failed, and will not be tried again.
     Failed(Ticket, Trouble),
     /// The unit stopped answering, or answers again.
@@ -381,8 +381,8 @@ impl Link {
             self.events.push_back(Event::Found);
         }
         self.events.push_back(Event::State(state));
-        if let Ask::Set { .. } = f.ask {
-            self.events.push_back(Event::Done(f.wish.upto));
+        if let Ask::Set { to, .. } = f.ask {
+            self.events.push_back(Event::Done(f.wish.upto, to));
         }
         self.now = false;
     }

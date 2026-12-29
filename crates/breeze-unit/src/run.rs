@@ -11,7 +11,7 @@ use tokio::time::{sleep_until, timeout};
 
 use crate::abilities::Abilities;
 use crate::link::{Do, Event, Link, Ms, Ticket, Timing, Trouble};
-use crate::state::{Change, State};
+use crate::state::{Change, Setting, State};
 
 /// A unit on the same network answers a connection in milliseconds, or it is
 /// not there.
@@ -34,7 +34,16 @@ pub struct Snapshot {
     pub trouble: Option<Trouble>,
 }
 
-type Reply = oneshot::Sender<Result<State, Trouble>>;
+/// What came of a change.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Done {
+    /// What the unit was told, this change and any others that went with it.
+    pub asked: Setting,
+    /// What it says it is doing now.
+    pub state: State,
+}
+
+type Reply = oneshot::Sender<Result<Done, Trouble>>;
 
 enum Msg {
     Change(Change, Reply),
@@ -94,8 +103,8 @@ impl Unit {
         }
     }
 
-    /// Change something; the state the unit reported in answer.
-    pub async fn change(&self, change: Change) -> Result<State, Trouble> {
+    /// Change something, and wait for the unit to have answered.
+    pub async fn change(&self, change: Change) -> Result<Done, Trouble> {
         let (tx, rx) = oneshot::channel();
         self.tx
             .send(Msg::Change(change, tx))
@@ -159,7 +168,7 @@ async fn run(
             }
         };
         while let Some(event) = link.event() {
-            let mut end = |upto, how: Result<State, Trouble>| {
+            let mut end = |upto, how: Result<Done, Trouble>| {
                 waiting.retain_mut(|(t, reply)| {
                     if *t > upto {
                         return true;
@@ -178,9 +187,9 @@ async fn run(
                         std::mem::replace(p, new) != new
                     });
                 }
-                Event::Done(t) => {
-                    if let Some((s, _)) = link.state() {
-                        end(t, Ok(s));
+                Event::Done(t, asked) => {
+                    if let Some((state, _)) = link.state() {
+                        end(t, Ok(Done { asked, state }));
                     }
                 }
                 Event::Failed(t, why) => end(t, Err(why)),
