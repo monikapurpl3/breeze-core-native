@@ -127,24 +127,31 @@ screen until the third.
 
 ### The app
 
-2.6.1 is the whole current app, in Flutter. The other two show one number and
-are the least a Dioxus app can be: drawn by Android's WebView, as Dioxus does
-it, and by Blitz, Dioxus's own renderer. Release builds, on an Android 16
-emulator (x86_64), started cold and taken in turn.
+2.6.1 is the whole current app, in Flutter. The other three show one number
+and are the least an app of their kind can be: Dioxus drawn by Android's
+WebView, as Dioxus does it; Dioxus drawn by Blitz, its own renderer; and
+Jetpack Compose, Android's own, around v5's real client core in Rust, which
+logs in and asks. Release builds, on a freshly started Android 16 emulator
+(x86_64), started cold and taken in turn.
 
-| | 2.6.1, Flutter | empty, WebView | empty, Blitz |
-|---|---|---|---|
-| start, until the first picture | 772 ms | 805 ms | not known: Android counts its empty window |
-| memory | 78 MB | 150 MB: 83, and 67 in the process that draws web pages | 70 MB |
-| APK | 61.5 MB for three kinds of processor, 18-21 MB of that for each | 4.4 MB for one | 11.3 MB for one |
-| a screen reader finds | everything | the number | **nothing** |
+| | 2.6.1, Flutter | empty, WebView | empty, Blitz | empty, Compose and Rust |
+|---|---|---|---|---|
+| start, until the first picture | 745-772 ms | 805 ms | not known: Android counts its empty window | **390 ms** |
+| memory | 78 MB | 150 MB: 83, and 67 in the process that draws web pages | 70 MB | **18 MB** |
+| APK | 61.5 MB for three kinds of processor, 18-21 MB of that for each | 4.4 MB for one | 11.3 MB for one | 5.9 MB for one, 5.1 of it the core |
+| a screen reader finds | everything | the number | **nothing** | the number |
 
+- Compose is so light because most of what it draws with is in Android
+  already, shared by every app. That is why it is the only one of the four
+  that starts faster than 2.6.1.
+- A whole app will need more than 18 MB, and on a phone every app also has its
+  pictures in memory, which this emulator does not count for any of them.
+- v5's client, its cryptography included, compiles for Android as it is.
 - The WebView is where the memory goes and most of the start, and an app can
-  do little about either. So 3.0 will start about as fast as 2.6.1, not
-  faster, and use about twice the memory.
-- What it can do much better is what comes after the start: 2.6.1's first
-  picture is an empty one that then waits for the server, 3.0's can have the
-  household in it.
+  do little about either. With it, 3.0 would start about as fast as 2.6.1 and
+  use about twice the memory.
+- Whatever draws it: 2.6.1's first picture is an empty one that then waits for
+  the server. 3.0's can have the household in it.
 - Blitz needs half of the WebView's memory, calls itself a beta with many bugs
   and missing features, and in its stable version tells a screen reader
   nothing on Android. Filmed, it was not visibly quicker than the WebView. Not
