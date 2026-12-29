@@ -8,7 +8,7 @@ repository.workspace = true
 
 [dependencies]
 breeze-api = { path = "../breeze-api" }
-breeze-client = { path = "../breeze-client" }
+breeze-client = { path = "../breeze-client", features = ["check"] }
 breeze-login = { path = "../breeze-login" }
 breeze-words = { path = "../breeze-words" }
 base64 = "0.23"

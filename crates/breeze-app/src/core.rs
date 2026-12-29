@@ -98,7 +98,7 @@ fn words(wanted: &[String]) -> Language {
     Language::preferred(wanted.iter().map(|w| &w[..]))
 }
 
-pub(crate) fn unix() -> i64 {
+fn unix() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |d| d.as_secs() as i64)
 }

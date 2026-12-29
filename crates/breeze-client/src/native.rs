@@ -261,7 +261,7 @@ impl Wire {
         for (k, v) in headers {
             r = r.header(*k, v);
         }
-        if !body.is_empty() {
+        if !body.is_empty() && !headers.iter().any(|(k, _)| *k == "content-type") {
             r = r.header("content-type", "application/json");
         }
         let body = Full::new(Bytes::from(body));

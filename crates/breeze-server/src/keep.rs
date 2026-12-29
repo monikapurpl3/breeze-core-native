@@ -79,7 +79,7 @@ impl<T: Serialize + DeserializeOwned + Clone + Default> Kept<T> {
 }
 
 /// A file only its owner can read, from its first moment on.
-fn write_private(path: &Path, text: &[u8]) -> io::Result<()> {
+pub fn write_private(path: &Path, text: &[u8]) -> io::Result<()> {
     let mut o = OpenOptions::new();
     o.write(true).create(true).truncate(true);
     #[cfg(unix)]
@@ -120,6 +120,9 @@ pub struct Server {
     pub tls_names: Vec<String>,
     #[serde(default)]
     pub tls_until: u64,
+    /// Where it listens, for the command line on the same machine.
+    #[serde(default)]
+    pub at: String,
 }
 
 #[derive(Clone, PartialEq, Eq, Serialize, Deserialize)]

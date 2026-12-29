@@ -17,7 +17,8 @@ mod names;
 mod screen;
 
 pub use action::{Action, Choice};
-pub use asks::{Asked, Check, Checks, DeviceRow, Devices, Level, Report, Scan};
+pub use asks::{Asked, Checks, DeviceRow, Devices, Report, Scan};
+pub use breeze_client::check::{Check, Level};
 pub use core::{App, Shell};
 pub use keep::{Likes, Secrets, Theme};
 pub use names::suggest;

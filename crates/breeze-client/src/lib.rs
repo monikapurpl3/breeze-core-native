@@ -6,6 +6,8 @@
 
 mod admin;
 mod card;
+#[cfg(all(feature = "check", not(target_arch = "wasm32")))]
+pub mod check;
 mod live;
 mod old;
 mod pairing;
@@ -429,6 +431,20 @@ impl Client {
     pub async fn cancel_timer(&self, id: &str) -> Result<()> {
         self.ask("DELETE", &format!("/api/timers/{id}"), &()).await
     }
+}
+
+/// Tell somebody who is not Breeze Core something, over whatever TLS they
+/// have, and hear what they say.
+#[cfg(not(target_arch = "wasm32"))]
+pub async fn post(
+    url: &str,
+    headers: &[(&'static str, String)],
+    body: Vec<u8>,
+) -> Result<(u16, Vec<u8>)> {
+    let from = url.find("://").map_or(0, |i| i + 3);
+    let to = url[from..].find('/').map_or(url.len(), |i| from + i);
+    let wire = Wire::new(&[url[..to].to_string()], Trust::Old)?;
+    wire.send("POST", &url[to..], headers, body).await
 }
 
 /// One request with nothing but the household's key.

@@ -3,7 +3,7 @@
 use std::cell::RefCell;
 use std::io;
 use std::net::SocketAddr;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
@@ -52,43 +52,48 @@ fn new_api_key() -> String {
     base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(b)
 }
 
+/// The first start: somebody new, with what a 4.x server left in `from`, if
+/// there is one. Nothing if there has been a start before.
+pub fn take_over(home: &Path, from: &Path) -> io::Result<()> {
+    let mut server: Kept<Server> = Kept::open(home, "server.json")?;
+    if !server.identity.is_empty() {
+        return Ok(());
+    }
+    let found = import::from_4x(from)?;
+    let key = found.as_ref().and_then(|f| f.api_key.clone());
+    if let Some(f) = found {
+        println!(
+            "breeze-core: taking over from 4.x in {}: {} units, {} devices, {} programs, {} timers. Its files stay as they are.",
+            from.display(),
+            f.units.len(),
+            f.old.len(),
+            f.programs.len(),
+            f.timers.len()
+        );
+        Kept::<Vec<keep::Unit>>::open(home, "units.json")?.change(|u| *u = f.units)?;
+        Kept::<Devices>::open(home, "devices.json")?.change(|d| d.old = f.old)?;
+        Kept::<Vec<Program>>::open(home, "programs.json")?.change(|p| *p = f.programs)?;
+        Kept::<Vec<Timer>>::open(home, "timers.json")?.change(|t| *t = f.timers)?;
+    }
+    // Last: until this is written, the next start begins again.
+    server.change(|v| {
+        v.identity = hex(Identity::new().seed());
+        v.api_key = key.filter(|k| !k.is_empty()).unwrap_or_else(new_api_key);
+        v.since = now();
+    })
+}
+
 /// Everything there is to know before listening, and the socket.
 pub async fn prepare(
     s: &Settings,
 ) -> io::Result<(TcpListener, std::sync::Arc<rustls::ServerConfig>, Rc<App>)> {
     std::fs::create_dir_all(&s.home)?;
+    take_over(&s.home, &s.from)?;
     let mut server: Kept<Server> = Kept::open(&s.home, "server.json")?;
-    let mut devices: Kept<Devices> = Kept::open(&s.home, "devices.json")?;
-    let mut units: Kept<Vec<keep::Unit>> = Kept::open(&s.home, "units.json")?;
-    let mut programs: Kept<Vec<Program>> = Kept::open(&s.home, "programs.json")?;
-    let mut timers: Kept<Vec<Timer>> = Kept::open(&s.home, "timers.json")?;
-    if server.identity.is_empty() {
-        let found = import::from_4x(&s.from)?;
-        let key = found
-            .as_ref()
-            .and_then(|f| f.api_key.clone())
-            .filter(|k| !k.is_empty());
-        if let Some(f) = found {
-            println!(
-                "breeze-core: taking over from 4.x in {}: {} units, {} devices, {} programs, {} timers. Its files stay as they are.",
-                s.from.display(),
-                f.units.len(),
-                f.old.len(),
-                f.programs.len(),
-                f.timers.len()
-            );
-            units.change(|u| *u = f.units)?;
-            devices.change(|d| d.old = f.old)?;
-            programs.change(|p| *p = f.programs)?;
-            timers.change(|t| *t = f.timers)?;
-        }
-        // Last: until this is written, the next start begins again.
-        server.change(|v| {
-            v.identity = hex(Identity::new().seed());
-            v.api_key = key.unwrap_or_else(new_api_key);
-            v.since = now();
-        })?;
-    }
+    let devices: Kept<Devices> = Kept::open(&s.home, "devices.json")?;
+    let units: Kept<Vec<keep::Unit>> = Kept::open(&s.home, "units.json")?;
+    let programs: Kept<Vec<Program>> = Kept::open(&s.home, "programs.json")?;
+    let timers: Kept<Vec<Timer>> = Kept::open(&s.home, "timers.json")?;
     let bad = || {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -114,6 +119,10 @@ pub async fn prepare(
     let listener = TcpListener::bind(s.at)
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on {}: {e}", s.at)))?;
+    let at = listener.local_addr()?.to_string();
+    if server.at != at {
+        server.change(|v| v.at = at)?;
+    }
     let vouched = identity.vouch(&public);
     let door = Door::new(identity, devices, s.legacy, server.since);
     let old = door.devices.old.len();

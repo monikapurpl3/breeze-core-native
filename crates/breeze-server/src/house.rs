@@ -12,6 +12,7 @@ use breeze_unit::link::{Timing, Trouble};
 use breeze_unit::run;
 use serde::Deserialize;
 use serde_json::{Value, json};
+use zeroize::Zeroizing;
 
 use crate::api::{App, Out, Request, Topic, answer, detail, empty, unwritten};
 use crate::history::{self, History};
@@ -147,7 +148,19 @@ struct Add {
     name: Option<String>,
     token: Option<String>,
     key: Option<String>,
+    /// Or the account it is paired with, to ask Midea for those two.
     midea_account: Option<String>,
+    midea_password: Option<Zeroizing<String>>,
+}
+
+/// The password goes to the one cloud that has the account, for one login.
+async fn from_midea(
+    account: &str,
+    password: &str,
+    unit: u64,
+) -> breeze_midea::Result<breeze_midea::Token> {
+    let cloud = breeze_midea::whose(account).await?;
+    cloud.login(account, password).await?.token(unit).await
 }
 
 impl App {
@@ -213,10 +226,11 @@ impl App {
         if a.token.is_some() != a.key.is_some() {
             return Err(bad("token and key must be given together".into()));
         }
-        if a.token.is_none() && a.midea_account.is_some() {
-            return Err(detail(
-                501,
-                "this version cannot ask Midea yet; add the unit with its token and key",
+        let account = a.midea_account.as_deref().map(str::trim);
+        let account = account.filter(|n| !n.is_empty());
+        if account.is_some() != a.midea_password.is_some() {
+            return Err(bad(
+                "midea_account and midea_password must be given together".into(),
             ));
         }
         let found = find::find(Some(&format!("{ip}/32")))
@@ -231,14 +245,25 @@ impl App {
             Some(u) => (Some(u.name), u.token, u.key),
             None => (None, None, None),
         };
+        let (mut token, mut key) = (a.token, a.key);
+        if let (None, true, Some(n), Some(p)) = (&token, found.locked, account, &a.midea_password) {
+            let t = from_midea(n, p, found.id).await.map_err(|e| {
+                let status = match e {
+                    breeze_midea::Error::Unreachable(_) => 502,
+                    _ => 422,
+                };
+                detail(status, e.to_string())
+            })?;
+            (token, key) = (Some(t.token), Some(t.key));
+        }
         let unit = keep::Unit {
             id: found.id,
             name: wanted.or(old_name).unwrap_or(format!("AC {ip}")),
             ip: found.ip.into(),
             port: found.port,
             // What it had stays, if nothing new came.
-            token: a.token.or(old_token),
-            key: a.key.or(old_key),
+            token: token.or(old_token),
+            key: key.or(old_key),
         };
         self.house
             .borrow_mut()

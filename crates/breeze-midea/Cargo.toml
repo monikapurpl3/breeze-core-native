@@ -1,0 +1,20 @@
+[package]
+name = "breeze-midea"
+version = "5.0.0-alpha.0"
+description = "The one thing only Midea can give: a V3 unit's token and key, from the account it is paired with"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+breeze-client = { path = "../breeze-client" }
+base64 = "0.23"
+getrandom = "0.4"
+hmac = "0.13"
+md-5 = "0.11"
+serde_json = { version = "1", features = ["preserve_order"] }
+sha2 = "0.11"
+zeroize = "1"
+
+[dev-dependencies]
+tokio = { version = "1", features = ["full"] }

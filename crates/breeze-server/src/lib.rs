@@ -3,6 +3,7 @@
 //! that does not have to be.
 
 pub mod api;
+pub mod cli;
 pub mod clock;
 pub mod door;
 pub mod history;
