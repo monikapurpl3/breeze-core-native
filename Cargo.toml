@@ -1,5 +1,5 @@
 [workspace]
-members = ["crates/breeze-proto", "crates/breeze-device", "crates/breeze-store", "crates/breeze-auth", "crates/breeze-http", "crates/breeze-core", "crates/breeze-cloud", "crates/breeze-unit", "crates/breeze-login", "crates/breeze-server"]
+members = ["crates/breeze-proto", "crates/breeze-device", "crates/breeze-store", "crates/breeze-auth", "crates/breeze-http", "crates/breeze-core", "crates/breeze-cloud", "crates/breeze-unit", "crates/breeze-login", "crates/breeze-api", "crates/breeze-server"]
 resolver = "2"
 
 [workspace.package]

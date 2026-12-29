@@ -87,7 +87,8 @@ pub fn certify(server: &mut Kept<Server>, names: Vec<String>, now: u64) -> io::R
 }
 
 /// The server's side of TLS, from a certificate chain and its key, PEM.
-pub fn config(cert: &str, key: &str) -> io::Result<Arc<ServerConfig>> {
+/// And the certificate's public key, which apps pin.
+pub fn config(cert: &str, key: &str) -> io::Result<(Arc<ServerConfig>, Vec<u8>)> {
     let bad = |e: String| {
         io::Error::new(
             io::ErrorKind::InvalidData,
@@ -97,6 +98,11 @@ pub fn config(cert: &str, key: &str) -> io::Result<Arc<ServerConfig>> {
     let chain = CertificateDer::pem_slice_iter(cert.as_bytes())
         .collect::<Result<Vec<_>, _>>()
         .map_err(|e| bad(e.to_string()))?;
+    let first = chain.first().ok_or_else(|| bad("there is none".into()))?;
+    let public = rustls::server::ParsedCertificate::try_from(first)
+        .map_err(|e| bad(e.to_string()))?
+        .subject_public_key_info()
+        .to_vec();
     let key = PrivateKeyDer::from_pem_slice(key.as_bytes()).map_err(|e| bad(e.to_string()))?;
     let provider = rustls::crypto::CryptoProvider {
         // Hybrid only: whoever records this traffic to decrypt it with a
@@ -113,7 +119,7 @@ pub fn config(cert: &str, key: &str) -> io::Result<Arc<ServerConfig>> {
         .and_then(|b| b.with_no_client_auth().with_single_cert(chain, key))
         .map_err(|e| bad(e.to_string()))?;
     c.alpn_protocols = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
-    Ok(Arc::new(c))
+    Ok((Arc::new(c), public))
 }
 
 #[cfg(test)]

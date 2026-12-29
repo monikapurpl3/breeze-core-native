@@ -1,0 +1,16 @@
+[package]
+name = "breeze-api"
+version = "5.0.0-alpha.0"
+description = "What Breeze Core and its clients say to each other: the shapes, and the rules they keep"
+edition = "2024"
+license.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+
+[dev-dependencies]
+serde_json = "1"
+# 4.x, to compare with for as long as it is here.
+breeze-store = { path = "../breeze-store" }
+chrono = { version = "0.4", default-features = false }

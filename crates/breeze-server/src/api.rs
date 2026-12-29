@@ -8,6 +8,7 @@ use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
+use breeze_api::{Control, Program};
 use breeze_login::keys::Id;
 use breeze_login::session::Refusal;
 use breeze_login::{hex, unhex};
@@ -26,11 +27,10 @@ use crate::door::{Door, Legacy, is_home};
 use crate::house::House;
 use crate::keep::Kept;
 use crate::legacy::Presented;
-use crate::programs::Program;
 use crate::report::About;
 use crate::timekeeper::Record;
 use crate::timers::Timer;
-use crate::units::{self, Control, NO_KEY};
+use crate::units::{self, NO_KEY};
 
 pub const VERSION: &str = env!("CARGO_PKG_VERSION");
 /// Only what really works: apps show what is in here.
@@ -81,6 +81,14 @@ pub struct App {
     pub scanning: Mutex<()>,
     pub about: About,
     pub api_key: String,
+    pub certificate: Certificate,
+}
+
+/// The public key of our certificate, and our word for it.
+#[derive(serde::Serialize)]
+pub struct Certificate {
+    pub key: String,
+    pub signature: String,
 }
 
 /// How a request reached us.
@@ -240,6 +248,9 @@ impl App {
                 self.guard(r, Guard::Key, now).map(|_| self.version(sec))
             }
 
+            ("GET", ["api", "v3", "certificate"]) => self
+                .guard(r, Guard::Key, now)
+                .map(|_| answer(200, &self.certificate)),
             ("POST", ["api", "v3", "pair"]) => self
                 .guard(r, Guard::Key, now)
                 .and_then(|_| self.pair(r, sec)),
@@ -651,15 +662,13 @@ impl App {
     async fn control(&self, r: &Request, id: &str) -> Out {
         let (unit, live) = self.unit(id)?;
         let control: Control = r.json()?;
-        let change = control
-            .change()
-            .map_err(|(status, text)| detail(status, text))?;
+        let change = units::change(&control).map_err(|e| detail(422, e))?;
         let live = live.ok_or_else(|| detail(503, NO_KEY))?;
         let done = live
             .change(change)
             .await
             .map_err(|t| detail(503, units::failed(t)))?;
-        Ok(answer(200, &control.outcome(&unit, &done)))
+        Ok(answer(200, &units::outcome(&control, &unit, &done)))
     }
 
     /// Every unit now, and then whatever changes, for as long as somebody
@@ -742,7 +751,7 @@ async fn follow(
     loop {
         let now = *news.borrow_and_update();
         let known = now.state.is_some() || now.trouble.is_some();
-        if known && tx.try_send(event(unit.look(now))).is_err() {
+        if known && tx.try_send(event(unit.last(now))).is_err() {
             return false;
         }
         if news.changed().await.is_err() {

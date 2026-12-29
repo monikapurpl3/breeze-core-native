@@ -93,6 +93,15 @@ impl Identity {
     }
 }
 
+/// A server's word that a certificate's key is its own. Whoever knows the
+/// server from pairing can then tell its certificate from that of somebody in
+/// between, who has every right to a certificate, but not to this.
+impl Identity {
+    pub fn vouch(&self, certificate_key: &[u8]) -> Box<[u8; SIGNATURE_LEN]> {
+        self.sign("certificate", &hash("certificate", &[certificate_key]))
+    }
+}
+
 impl Default for Identity {
     fn default() -> Self {
         Identity::new()
@@ -143,6 +152,16 @@ impl Public {
         let ml = ml_dsa::Signature::<MlDsa65>::try_from(ml)
             .is_ok_and(|s| self.ml.verify_with_context(&m, CONTEXT, &s));
         ed && ml
+    }
+}
+
+impl Public {
+    pub fn vouched(&self, certificate_key: &[u8], signature: &[u8]) -> bool {
+        self.verify(
+            "certificate",
+            &hash("certificate", &[certificate_key]),
+            signature,
+        )
     }
 }
 

@@ -2,12 +2,17 @@
 
 use std::rc::Rc;
 
+use breeze_api::{Kind, Program, TimerKind};
 use serde_json::Value;
 
 use crate::api::{App, Out, Request, Topic, answer, detail, empty, unwritten};
 use crate::clock::{self, Now};
-use crate::programs::{Kind, MOST, Program};
-use crate::timers::{self, Wish};
+use crate::timers::Timer;
+use crate::units;
+
+/// More than a household can keep track of, and an end to a program that
+/// keeps adding them.
+const MOST: usize = 256;
 
 fn new_id() -> String {
     let mut b = [0u8; 6];
@@ -83,9 +88,7 @@ impl App {
                 ));
             }
         };
-        let change = control
-            .change()
-            .map_err(|(status, text)| detail(status, text))?;
+        let change = units::change(&control).map_err(|e| detail(422, e))?;
         // All at once: three units take as long as one.
         let units = self.house.borrow().meant(&p.unit_ids);
         let asked: Vec<_> = units
@@ -94,10 +97,10 @@ impl App {
                 let control = control.clone();
                 tokio::task::spawn_local(async move {
                     let failed = |why| format!("{}: {why}", unit.name);
-                    let live = live.ok_or_else(|| failed(crate::units::NO_KEY))?;
+                    let live = live.ok_or_else(|| failed(units::NO_KEY))?;
                     let done = live.change(change).await;
-                    let done = done.map_err(|t| failed(crate::units::failed(t)))?;
-                    let view = control.outcome(&unit, &done);
+                    let done = done.map_err(|t| failed(units::failed(t)))?;
+                    let view = units::outcome(&control, &unit, &done);
                     Ok(serde_json::to_value(view).expect("our own types"))
                 })
             })
@@ -119,10 +122,10 @@ impl App {
     pub fn list_timers(&self, r: &Request) -> Out {
         let query = r.path.split_once('?').map_or("", |(_, q)| q);
         let kind = form_urlencoded::parse(query.as_bytes()).find(|(k, _)| k == "kind");
-        let kinds: &[timers::Kind] = match kind.as_ref().map(|(_, v)| &**v) {
-            None | Some("sleep") => &[timers::Kind::Sleep],
-            Some("start") => &[timers::Kind::Start],
-            Some("all") => &[timers::Kind::Sleep, timers::Kind::Start],
+        let kinds: &[TimerKind] = match kind.as_ref().map(|(_, v)| &**v) {
+            None | Some("sleep") => &[TimerKind::Sleep],
+            Some("start") => &[TimerKind::Start],
+            Some("all") => &[TimerKind::Sleep, TimerKind::Start],
             Some(k) => {
                 return Err(detail(
                     422,
@@ -138,10 +141,7 @@ impl App {
 
     pub fn new_timer(&self, r: &Request) -> Out {
         let now = Now::read();
-        let t = r
-            .json::<Wish>()?
-            .timer(new_id(), now)
-            .map_err(|e| detail(422, e))?;
+        let t = Timer::new(r.json()?, new_id(), now).map_err(|e| detail(422, e))?;
         // One that covers nothing would be worse than an error.
         let house = self.house.borrow();
         let unknown: Vec<&str> = (t.unit_ids.iter().map(|u| &**u))

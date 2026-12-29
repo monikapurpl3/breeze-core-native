@@ -3,27 +3,16 @@
 //! A unit has at most one of each. Kept as moments, not as times on a clock,
 //! so that "in an hour" is an hour even in the night the clocks change.
 
+use breeze_api::{Control, TimerKind as Kind, Wish};
 use serde::{Deserialize, Serialize};
-use serde_json::{Value, json};
 
 use crate::clock::{self, GRACE, Now};
-use crate::units::Control;
 
 /// "I am going to sleep", not a way to plan. Longer is a program's work.
 const MINUTES: u32 = 24 * 60;
 /// A long holiday.
 const DAYS: u32 = 30;
 const UNITS: usize = 64;
-
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Kind {
-    /// Some minutes from now: off, unless it says something else.
-    #[default]
-    Sleep,
-    /// On a day, at a time: on.
-    Start,
-}
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Timer {
@@ -38,60 +27,43 @@ pub struct Timer {
     pub settings: Control,
 }
 
-#[derive(Debug, Default, Deserialize)]
-pub struct Wish {
-    #[serde(default)]
-    pub unit_ids: Vec<String>,
-    pub minutes: Option<u32>,
-    /// From the server's today, with `at`: `HH:MM` on its clock.
-    pub days: Option<u32>,
-    pub at: Option<String>,
-    pub settings: Option<Control>,
-    #[serde(default)]
-    pub label: String,
-}
-
-impl Wish {
-    /// The timer it asks for. It has to ask for exactly one thing: "you did
-    /// not say when" is not "now".
-    pub fn timer(self, id: String, now: Now) -> Result<Timer, String> {
-        if self.unit_ids.len() > UNITS {
+impl Timer {
+    /// The timer a wish asks for. It has to ask for exactly one thing: "you
+    /// did not say when" is not "now".
+    pub fn new(wish: Wish, id: String, now: Now) -> Result<Timer, String> {
+        if wish.unit_ids.len() > UNITS {
             return Err(format!(
                 "at most {UNITS} units, got {}",
-                self.unit_ids.len()
+                wish.unit_ids.len()
             ));
         }
-        if let Some(s) = &self.settings {
-            s.change().map_err(|(_, text)| text)?;
+        if let Some(s) = &wish.settings {
+            s.check()?;
         }
-        let power = |on| Control {
-            power_state: Some(on),
-            ..Control::default()
-        };
-        let (kind, at, settings) = match (self.minutes, self.at.as_deref()) {
+        let (kind, at, settings) = match (wish.minutes, wish.at.as_deref()) {
             (Some(_), Some(_)) => return Err("give minutes or at, not both".into()),
-            (None, None) if self.days.is_some() => {
+            (None, None) if wish.days.is_some() => {
                 return Err("days needs at (an HH:MM)".into());
             }
             (None, None) => return Err("say when: minutes, or at (with days)".into()),
-            (Some(_), None) if self.days.is_some() => {
+            (Some(_), None) if wish.days.is_some() => {
                 return Err("days goes with at, not with minutes".into());
             }
             (Some(m), None) if !(1..=MINUTES).contains(&m) => {
                 return Err(format!("minutes must be between 1 and {MINUTES}, got {m}"));
             }
             (Some(m), None) => {
-                let off = self.settings.unwrap_or_else(|| power(false));
+                let off = wish.settings.unwrap_or_else(|| Control::power(false));
                 (Kind::Sleep, now.unix + i64::from(m) * 60, off)
             }
-            (None, Some(_)) if self.settings.is_some() => {
+            (None, Some(_)) if wish.settings.is_some() => {
                 return Err(
                     "a scheduled start only switches the unit on; settings are for sleep timers"
                         .into(),
                 );
             }
             (None, Some(at)) => {
-                let days = self.days.unwrap_or(0);
+                let days = wish.days.unwrap_or(0);
                 if days > DAYS {
                     return Err(format!("days must be between 0 and {DAYS}, got {days}"));
                 }
@@ -101,7 +73,7 @@ impl Wish {
                 } else {
                     at.trim().into()
                 };
-                let minutes = clock::minutes(&full)
+                let minutes = breeze_api::minutes(&full)
                     .ok_or_else(|| format!("at must be a time as HH:MM, got {at:?}"))?;
                 let day = now.wall.div_euclid(86_400) + i64::from(days);
                 let wall = day * 86_400 + minutes * 60;
@@ -114,22 +86,20 @@ impl Wish {
                         clock::spelled(wall, "%H:%M on %Y-%m-%d")
                     ));
                 }
-                (Kind::Start, at, power(true))
+                (Kind::Start, at, Control::power(true))
             }
         };
         Ok(Timer {
             id,
             kind,
-            unit_ids: self.unit_ids,
-            label: self.label,
+            unit_ids: wish.unit_ids,
+            label: wish.label,
             created: now.unix,
             at,
             settings,
         })
     }
-}
 
-impl Timer {
     /// Too late to still do it. "Off, late" is the safe way to be wrong, for
     /// a day; "on, at some other time" is not.
     pub fn missed(&self, now: i64) -> bool {
@@ -149,30 +119,25 @@ impl Timer {
                 || self.unit_ids.iter().any(|u| old.unit_ids.contains(u)))
     }
 
-    /// As 4.x showed them. The seconds are the server's to count: a phone's
-    /// clock may be wrong.
-    pub fn view(&self, now: i64) -> Value {
-        let mut settings = serde_json::to_value(&self.settings).expect("our own types");
-        if let Some(s) = settings.as_object_mut() {
-            s.retain(|_, v| !v.is_null());
+    pub fn view(&self, now: i64) -> breeze_api::Timer {
+        breeze_api::Timer {
+            id: self.id.clone(),
+            unit_ids: self.unit_ids.clone(),
+            minutes: (self.at - self.created + 59) / 60,
+            created_at: clock::text(self.created),
+            fires_at: clock::text(self.at),
+            seconds_remaining: (self.at - now).max(0),
+            settings: self.settings.clone(),
+            label: self.label.clone(),
+            kind: self.kind,
         }
-        json!({
-            "id": self.id,
-            "unit_ids": self.unit_ids,
-            "minutes": (self.at - self.created + 59) / 60,
-            "created_at": clock::text(self.created),
-            "fires_at": clock::text(self.at),
-            "settings": settings,
-            "label": self.label,
-            "kind": self.kind,
-            "seconds_remaining": (self.at - now).max(0),
-        })
     }
 }
 
 #[cfg(test)]
 mod tests {
     use super::*;
+    use serde_json::{Value, json};
 
     fn wish(v: Value) -> Wish {
         serde_json::from_value(v).unwrap()
@@ -229,28 +194,26 @@ mod tests {
                 "fan_speed 1 is not one of [20, 40, 60, 80, 100, 102]",
             ),
         ] {
-            assert_eq!(wish(bad).timer("x".into(), now).unwrap_err(), why);
+            assert_eq!(Timer::new(wish(bad), "x".into(), now).unwrap_err(), why);
         }
     }
 
     #[test]
     fn when_and_what() {
         let now = at("2026-12-29T17:30:10");
-        let t = wish(json!({"minutes": 30})).timer("a".into(), now).unwrap();
+        let t = Timer::new(wish(json!({"minutes": 30})), "a".into(), now).unwrap();
         assert_eq!(
             (t.at - now.unix, t.settings.power_state),
             (1800, Some(false))
         );
-        let v = t.view(now.unix + 60);
+        let v = json!(t.view(now.unix + 60));
         assert_eq!(
             (&v["minutes"], &v["seconds_remaining"], &v["settings"]),
             (&json!(30), &json!(1740), &json!({"power_state": false}))
         );
         assert_eq!(v["fires_at"], "2026-12-29T18:00:10");
-        let t = wish(json!({"days": 3, "at": "7:05"}))
-            .timer("b".into(), now)
-            .unwrap();
-        let v = t.view(now.unix);
+        let t = Timer::new(wish(json!({"days": 3, "at": "7:05"})), "b".into(), now).unwrap();
+        let v = json!(t.view(now.unix));
         assert_eq!(
             (&v["fires_at"], &v["kind"], &v["settings"]),
             (

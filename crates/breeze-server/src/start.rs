@@ -8,16 +8,17 @@ use std::rc::Rc;
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
+use breeze_api::Program;
 use breeze_login::keys::Identity;
 use breeze_login::{hex, unhex};
 use tokio::net::TcpListener;
 use tokio::sync::watch;
 
-use crate::api::{App, VERSION};
+use crate::api::{App, Certificate, VERSION};
 use crate::door::{Door, Legacy, UPGRADE_FOR};
 use crate::house::House;
 use crate::keep::{self, Devices, Kept, Server};
-use crate::programs::Program;
 use crate::report::About;
 use crate::timers::Timer;
 use crate::{clock, import, log, serve, tls};
@@ -96,7 +97,7 @@ pub async fn prepare(
     };
     let identity = Identity::from_seed(&unhex(&server.identity).ok_or_else(bad)?);
 
-    let tls = match &s.cert {
+    let (tls, public) = match &s.cert {
         Some((cert, key)) => {
             let read = |p: &PathBuf| {
                 std::fs::read_to_string(p)
@@ -113,6 +114,7 @@ pub async fn prepare(
     let listener = TcpListener::bind(s.at)
         .await
         .map_err(|e| io::Error::new(e.kind(), format!("cannot listen on {}: {e}", s.at)))?;
+    let vouched = identity.vouch(&public);
     let door = Door::new(identity, devices, s.legacy, server.since);
     let old = door.devices.old.len();
     println!(
@@ -149,6 +151,10 @@ pub async fn prepare(
             started: clock::unix(),
         },
         api_key: server.api_key.clone(),
+        certificate: Certificate {
+            key: STANDARD.encode(public),
+            signature: STANDARD.encode(&vouched[..]),
+        },
     });
     tokio::task::spawn_local(app.clone().keep_time());
     tokio::task::spawn_local(app.clone().look_for_lost());

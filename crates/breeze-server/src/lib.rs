@@ -12,7 +12,6 @@ pub mod keep;
 pub mod legacy;
 pub mod log;
 pub mod plans;
-pub mod programs;
 pub mod report;
 pub mod serve;
 pub mod start;

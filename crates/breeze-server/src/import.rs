@@ -3,14 +3,14 @@
 use std::path::Path;
 use std::{fs, io};
 
+use breeze_api::{Control, Program, TimerKind};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
+use serde_json::Value;
 
 use crate::clock;
 use crate::keep::{OldDevice, Unit, midea};
-use crate::programs::Program;
-use crate::timers::{self, Timer};
-use crate::units::Control;
+use crate::timers::Timer;
 
 pub struct Found {
     pub api_key: Option<String>,
@@ -62,7 +62,7 @@ struct Timer4 {
     #[serde(default)]
     label: String,
     #[serde(default)]
-    kind: timers::Kind,
+    kind: TimerKind,
 }
 
 fn one() -> u8 {
@@ -96,6 +96,17 @@ fn list<T: DeserializeOwned>(dir: &Path, name: &str) -> io::Result<Vec<T>> {
         ) => v,
         None => Vec::new(),
     })
+}
+
+/// The same, without the ones that make no sense: a broken program is no
+/// reason not to start.
+fn usable<T: DeserializeOwned>(dir: &Path, name: &str) -> io::Result<Vec<T>> {
+    let read = |v: Value| {
+        serde_json::from_value(v)
+            .map_err(|e| eprintln!("breeze-core: {name}: one is left out: {e}"))
+            .ok()
+    };
+    Ok(list(dir, name)?.into_iter().filter_map(read).collect())
 }
 
 /// What a 4.x server kept in `dir`, or `None` if there never was one.
@@ -132,8 +143,8 @@ pub fn from_4x(dir: &Path) -> io::Result<Option<Found>> {
         api_key: c.api_key,
         units,
         old,
-        programs: list(dir, "programs.json")?,
-        timers: list::<Timer4>(dir, "timers.json")?
+        programs: usable(dir, "programs.json")?,
+        timers: usable::<Timer4>(dir, "timers.json")?
             .into_iter()
             .map(|t| {
                 let at = |s: &str| clock::read(s).map_or(0, clock::moment);

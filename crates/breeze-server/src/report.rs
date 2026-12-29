@@ -8,6 +8,7 @@ use std::net::SocketAddr;
 use std::path::{Path, PathBuf};
 use std::time::SystemTime;
 
+use breeze_api::Kind;
 use bytes::Bytes;
 use http_body_util::{BodyExt as _, Full};
 use serde_json::{Value, json};
@@ -15,7 +16,6 @@ use serde_json::{Value, json};
 use crate::api::{App, FEATURES, Reply, Request, VERSION, answer, reply};
 use crate::clock::Now;
 use crate::door::is_home;
-use crate::programs::Kind;
 
 /// What it was started with.
 pub struct About {

@@ -515,8 +515,8 @@ fn a_phone_pairs_logs_in_and_controls() {
             ),
             (
                 json!({"operational_mode": "FREEZE"}),
-                400,
-                "Unknown mode: FREEZE",
+                422,
+                "operational_mode must be one of AUTO, COOL, DRY, HEAT, FAN_ONLY",
             ),
         ] {
             assert_eq!(
@@ -1062,7 +1062,7 @@ fn what_falls_due_is_done_on_time() {
         // A timer goes off at its second, once, and is gone.
         let short = breeze_server::timers::Timer {
             id: "short".into(),
-            kind: breeze_server::timers::Kind::Sleep,
+            kind: breeze_api::TimerKind::Sleep,
             unit_ids: vec![BEDROOM.into()],
             label: String::new(),
             created: 0,
@@ -1091,38 +1091,31 @@ fn what_falls_due_is_done_on_time() {
     });
 }
 
-/// Waits for the turn of a real minute: up to a minute long.
+/// The clock is set forward to just before a minute turns; the rest is real.
 #[test]
 fn a_schedule_goes_off_at_the_turn_of_its_minute() {
-    let r = tokio::runtime::Builder::new_current_thread()
-        .enable_all()
-        .build()
-        .unwrap();
-    let turn = async {
-        // Not so close to the turn that it passes while we write.
-        let into = breeze_server::clock::unix().rem_euclid(60);
-        let minutes = if into > 55 { 2 } else { 1 };
+    use breeze_server::clock::{AHEAD_MS, millis, unix};
+    local(async {
+        let ahead = 57_000 - millis().rem_euclid(60_000);
+        AHEAD_MS.store(
+            ahead.rem_euclid(60_000),
+            std::sync::atomic::Ordering::Relaxed,
+        );
         let h = home(Legacy::Upgrade).await;
         let mut c = phone(&h).await;
-        let ((time, day), (never, _)) = (soon(minutes), soon(minutes));
-        let wrong = (day + 1) % 7;
+        let (time, day) = soon(1);
         let p = json!({"name": "Up", "kind": "schedule", "unit_ids": [BEDROOM], "schedule": [
             {"days": [day], "time": time, "settings": {"target_temperature": 17}},
-            {"days": [wrong], "time": never, "settings": {"power_state": false}}]});
+            {"days": [(day + 1) % 7], "time": time, "settings": {"power_state": false}}]});
         assert_eq!(c.ask("POST", "/api/programs", p).await.0, 201);
+        assert!(unix().rem_euclid(60) >= 57, "before the turn");
         until(|| h.told.lock().unwrap()[2] & 0xF == 1).await;
-        let late = breeze_server::clock::unix().rem_euclid(60);
-        assert!(late <= 1, "{late} s into the minute");
+        let late = millis().rem_euclid(60_000);
+        assert!(late < 500, "{late} ms into the minute");
         assert_eq!(h.told.lock().unwrap()[1], 1, "not on the wrong day");
-    };
-    tokio::task::LocalSet::new().block_on(&r, async {
-        tokio::time::timeout(Duration::from_secs(130), turn)
-            .await
-            .expect("in time")
     });
 }
 
-/// The household's clients, while others change it.
 async fn until(f: impl Fn() -> bool) {
     while !f() {
         tokio::time::sleep(Duration::from_millis(5)).await;

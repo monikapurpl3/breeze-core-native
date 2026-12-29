@@ -10,7 +10,7 @@ use serde_json::{Value, json};
 use tokio::sync::watch;
 
 use crate::clock;
-use crate::units::mode_name;
+use crate::units::mode;
 
 const DAY: i64 = 86_400;
 /// One changes a few times an hour; this is for the ones that never settle.
@@ -74,7 +74,7 @@ impl History {
                     "t": t,
                     "online": s.online,
                     "power_state": s.power,
-                    "operational_mode": mode_name(s.mode),
+                    "operational_mode": mode(s.mode),
                     "target_temperature": f64::from(s.target_half) / 2.0,
                     "indoor_temperature": degrees(s.indoor),
                     "outdoor_temperature": degrees(s.outdoor),

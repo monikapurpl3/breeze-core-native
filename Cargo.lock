@@ -217,6 +217,16 @@ dependencies = [
 ]
 
 [[package]]
+name = "breeze-api"
+version = "5.0.0-alpha.0"
+dependencies = [
+ "breeze-store",
+ "chrono",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
 name = "breeze-auth"
 version = "0.1.0"
 dependencies = [
@@ -321,9 +331,9 @@ name = "breeze-server"
 version = "5.0.0-alpha.0"
 dependencies = [
  "base64 0.23.1",
+ "breeze-api",
  "breeze-login",
  "breeze-proto",
- "breeze-store",
  "breeze-unit",
  "bytes",
  "chrono",

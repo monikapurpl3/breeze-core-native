@@ -117,6 +117,7 @@ field, every one preceded by its length (8 bytes, little-endian).
 | reply | session (16), random (32), X25519 (32), ciphertext (1088); then the server's signature, role `server`, of T |
 | T | H("login", server id, hello, reply without its signature) |
 | finish | session (16), the device's signature, role `device`, of T |
+| certificate | the server's signature, role `certificate`, of H("certificate", the certificate's SubjectPublicKeyInfo) |
 | secret | first 32 of H("session", T, ML-KEM secret, X25519 secret) |
 | `Authorization` | `Breeze3 <session>.<count>.<tag>`, hex; tag = first 32 of HMAC-SHA3-512(secret, "request", count (8, LE), method, path, body), each preceded by its length |
 

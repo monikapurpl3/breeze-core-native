@@ -5,8 +5,9 @@
 
 use std::collections::HashMap;
 use std::rc::Rc;
-use std::time::{Duration, SystemTime, UNIX_EPOCH};
+use std::time::Duration;
 
+use breeze_api::{Control, Kind};
 use breeze_unit::link::Trouble;
 use breeze_unit::run::{Done, Unit};
 use breeze_unit::state::Change;
@@ -16,8 +17,6 @@ use tokio::time::{Instant, timeout_at};
 use crate::api::{App, Reply, Topic, answer};
 use crate::clock::{self, Minute, Minutes, Now};
 use crate::keep;
-use crate::programs::Kind;
-use crate::units::Control;
 
 /// How long a unit that is briefly gone is waited for. Nobody is there to try
 /// again; and nobody expects it long after.
@@ -87,11 +86,9 @@ impl App {
             let next = now.unix + timer.unwrap_or(turn).clamp(1, turn);
             // The clock may be set, or this machine sleep, meanwhile. A
             // minute at most, and it is looked at again.
-            let wait = (UNIX_EPOCH + Duration::from_secs(next as u64))
-                .duration_since(SystemTime::now())
-                .unwrap_or_default();
+            let wait = (next * 1000 - clock::millis()).max(0) as u64;
             tokio::select! {
-                () = tokio::time::sleep(wait) => {}
+                () = tokio::time::sleep(Duration::from_millis(wait)) => {}
                 _ = news.changed() => {}
             }
         }
@@ -106,7 +103,7 @@ impl App {
                 .iter()
                 .filter(|p| p.enabled && p.kind == Kind::Schedule)
             {
-                jobs.extend(p.due(*m).map(|e| Job {
+                jobs.extend(p.due(m.weekday(), m.of_day()).map(|e| Job {
                     what: format!("schedule '{}' ({})", p.name, e.time),
                     units: p.unit_ids.clone(),
                     control: e.settings.clone(),
@@ -165,9 +162,9 @@ impl App {
             });
         }
         for j in jobs {
-            let change = match j.control.change() {
+            let change = match crate::units::change(&j.control) {
                 Ok(c) => c,
-                Err((_, why)) => {
+                Err(why) => {
                     eprintln!("breeze-core: {}: {why}", j.what);
                     continue;
                 }

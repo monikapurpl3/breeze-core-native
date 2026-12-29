@@ -1,17 +1,13 @@
 //! What a household has set up: a favourite to apply at a touch, a schedule
 //! that applies itself, a curve that moves the temperature through the day.
 //!
-//! The shapes are 4.x's, on the wire and in its file alike.
+//! The shapes are 4.x's.
 
 use serde::{Deserialize, Serialize};
 
-use crate::clock::{self, Minute};
-use crate::units::Control;
+use crate::{Control, Mode, minutes};
 
 const NAME: usize = 64;
-/// More than a household can keep track of, and an end to a program that
-/// keeps adding them.
-pub const MOST: usize = 256;
 
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -41,15 +37,15 @@ pub struct Point {
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct Curve {
     #[serde(default = "cool")]
-    pub operational_mode: String,
+    pub operational_mode: Mode,
     #[serde(default = "auto")]
     pub fan_speed: i64,
     #[serde(default)]
     pub points: Vec<Point>,
 }
 
-fn cool() -> String {
-    "COOL".into()
+fn cool() -> Mode {
+    Mode::Cool
 }
 
 fn auto() -> i64 {
@@ -84,9 +80,8 @@ pub struct Program {
 impl Program {
     /// Put in order what a client sent, or say what is wrong with it.
     pub fn checked(mut self) -> Result<Program, String> {
-        let fits = |c: &Control| c.change().map(|_| ()).map_err(|(_, text)| text);
         let time = |t: &str| {
-            clock::minutes(t)
+            minutes(t)
                 .map(|_| ())
                 .ok_or_else(|| format!("time must be 'HH:MM' (24h), got '{t}'"))
         };
@@ -98,7 +93,7 @@ impl Program {
             _ => {}
         }
         if let Some(f) = &self.favourite {
-            fits(f)?;
+            f.check()?;
         }
         for e in &mut self.schedule {
             if let Some(d) = e.days.iter().find(|d| **d > 6) {
@@ -107,11 +102,10 @@ impl Program {
             e.days.sort_unstable();
             e.days.dedup();
             time(&e.time)?;
-            fits(&e.settings)?;
+            e.settings.check()?;
         }
-        if let Some(c) = &mut self.curve {
-            c.operational_mode.make_ascii_uppercase();
-            fits(&c.control(None))?;
+        if let Some(c) = &self.curve {
+            c.control(None).check()?;
             for p in &c.points {
                 time(&p.time)?;
                 if !(16.0..=30.0).contains(&p.temperature) {
@@ -125,11 +119,11 @@ impl Program {
         Ok(self)
     }
 
-    /// What its schedule asks for at a minute of the wall clock.
-    pub fn due(&self, m: Minute) -> impl Iterator<Item = &Entry> {
+    /// What its schedule asks for at a minute of the day, on a weekday (0 is
+    /// Monday).
+    pub fn due(&self, weekday: u8, minute: i64) -> impl Iterator<Item = &Entry> {
         self.schedule.iter().filter(move |e| {
-            (e.days.is_empty() || e.days.contains(&m.weekday()))
-                && clock::minutes(&e.time) == Some(m.of_day())
+            (e.days.is_empty() || e.days.contains(&weekday)) && minutes(&e.time) == Some(minute)
         })
     }
 }
@@ -140,7 +134,7 @@ impl Curve {
     pub fn control(&self, target: Option<f64>) -> Control {
         Control {
             power_state: Some(true),
-            operational_mode: Some(self.operational_mode.clone()),
+            operational_mode: Some(self.operational_mode),
             fan_speed: Some(self.fan_speed),
             target_temperature: target,
             ..Control::default()
@@ -154,7 +148,7 @@ impl Curve {
         let mut points: Vec<(i64, f64)> = self
             .points
             .iter()
-            .filter_map(|p| Some((clock::minutes(&p.time)?, p.temperature)))
+            .filter_map(|p| Some((minutes(&p.time)?, p.temperature)))
             .collect();
         points.sort_by_key(|p| p.0);
         let next = points.iter().position(|p| p.0 > minute).unwrap_or(0);
@@ -260,7 +254,7 @@ mod tests {
         .unwrap();
         assert_eq!(p.schedule[0].days, [0, 6]);
         assert!(p.enabled);
-        assert_eq!(p.curve.unwrap().operational_mode, "HEAT");
+        assert_eq!(p.curve.unwrap().operational_mode, Mode::Heat);
         for (bad, why) in [
             (serde_json::json!({"name": ""}), "name must not be empty"),
             (
@@ -281,7 +275,7 @@ mod tests {
             ),
             (
                 serde_json::json!({"name": "x", "curve": {"operational_mode": "x"}}),
-                "Unknown mode: X",
+                "operational_mode must be one of AUTO, COOL, DRY, HEAT, FAN_ONLY",
             ),
             (
                 serde_json::json!({"name": "x", "curve": {"points": [{"time": "10:00", "temperature": 31}]}}),

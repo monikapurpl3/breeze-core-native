@@ -16,7 +16,7 @@ use breeze_unit::run::Snapshot;
 use crate::api::App;
 use crate::clock::{self, Now};
 use crate::keep;
-use crate::units::{mode_name, swing_name};
+use crate::units::{mode, swing};
 
 const HEADER: &str =
     "time,epoch,unit_id,name,online,power,mode,target,fan_speed,swing,eco,turbo,indoor,outdoor\n";
@@ -79,10 +79,10 @@ fn line(now: Now, unit: &keep::Unit, s: Snapshot) -> String {
     format!(
         "{start},true,{},{},{:.1},{},{},{},{},{},{}\n",
         c.power,
-        mode_name(c.mode),
+        mode(c.mode).name(),
         f64::from(c.target_half) / 2.0,
         c.fan,
-        swing_name(c.swing),
+        swing(c.swing).name(),
         c.eco,
         c.turbo,
         degrees(s.indoor),

@@ -5,6 +5,7 @@
 //! computer sets it right only some time after starting, and a laptop sleeps
 //! through some of it. All of that is dealt with here, once.
 
+use std::sync::atomic::{AtomicI64, Ordering};
 use std::time::{SystemTime, UNIX_EPOCH};
 
 use chrono::{DateTime, Local, NaiveDateTime, TimeZone as _};
@@ -31,10 +32,19 @@ impl Now {
     }
 }
 
-pub fn unix() -> i64 {
-    SystemTime::now()
+/// For tests, which cannot wait for a minute to turn: added to every reading.
+#[doc(hidden)]
+pub static AHEAD_MS: AtomicI64 = AtomicI64::new(0);
+
+pub fn millis() -> i64 {
+    let ms = SystemTime::now()
         .duration_since(UNIX_EPOCH)
-        .map_or(0, |d| d.as_secs() as i64)
+        .map_or(0, |d| d.as_millis() as i64);
+    ms + AHEAD_MS.load(Ordering::Relaxed)
+}
+
+pub fn unix() -> i64 {
+    millis().div_euclid(1000)
 }
 
 /// How far the wall clock here is ahead of the world's at some moment.
@@ -77,20 +87,6 @@ fn moment_by(wall: i64, offset: impl Fn(i64) -> i64) -> i64 {
         return early;
     }
     wall - after
-}
-
-/// Minutes past midnight in `HH:MM`, all five characters of it.
-pub fn minutes(hhmm: &str) -> Option<i64> {
-    let b = hhmm.as_bytes();
-    let digits = |i: usize| -> Option<i64> {
-        (b[i].is_ascii_digit() && b[i + 1].is_ascii_digit())
-            .then(|| i64::from((b[i] - b'0') * 10 + (b[i + 1] - b'0')))
-    };
-    if b.len() != 5 || b[2] != b':' {
-        return None;
-    }
-    let (h, m) = (digits(0)?, digits(3)?);
-    (h < 24 && m < 60).then_some(h * 60 + m)
 }
 
 /// A minute on the wall clock, counted from 1970.
@@ -248,11 +244,5 @@ mod tests {
         assert_eq!(day("2026-12-28T07:05:00").weekday(), 0);
         assert_eq!(day("2027-01-03T23:59:00").weekday(), 6);
         assert_eq!(day("2026-12-28T07:05:00").of_day(), 425);
-        assert_eq!(minutes("07:05"), Some(425));
-        for bad in [
-            "7:05", "24:00", "12:60", "12-30", "ab:cd", "", "é2:30", "12:3é",
-        ] {
-            assert_eq!(minutes(bad), None, "{bad}");
-        }
     }
 }
