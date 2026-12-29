@@ -1,10 +1,9 @@
 # Breeze Core v5: design
 
-A new codebase, not 4.x tidied up. 4.x's crates stay in this branch only as
-the reference the new ones are tested against, and go when that is done.
-Linux (the main distributions) and Windows first; every other port after
-5.0.0. `main` stays 4.x. What was measured on the way is in
-[FINDINGS-v5.md](FINDINGS-v5.md).
+A new codebase, not 4.x tidied up. Of 4.x only the protocol code is left, for
+the tests: an outside opinion on ours. Linux and Windows first, on x86-64 and
+ARM64; every other port after 5.0.0. What was measured on the way is in
+[FINDINGS-v5.md](FINDINGS-v5.md), and 4.x is at the tag `v4.4.0`.
 
 ## What it is for
 
@@ -50,7 +49,7 @@ first: at most one exchange, about one time in thirteen.
 
 ## Shape
 
-- **`breeze-unit`** (exists): the wire format without allocation, and the
+- **`breeze-unit`**: the wire format without allocation, and the
   connection as a state machine that does no I/O and has no clock, so that
   every rule above is tested in virtual time. A small task runs it on a
   socket. The connection is always open and the state read every 9 s (5 while
@@ -67,15 +66,17 @@ first: at most one exchange, about one time in thirteen.
   builds return with the router ports.
 - **Storage**: a new format. The first start imports 4.x's files and leaves
   them as they are, so going back to 4.x is installing it.
-- **Web UI**: Dioxus, compiled to WebAssembly, a new design. **App**: Dioxus,
-  everything 2.6.1 does, its concept kept. **CLI**: a new design.
+- **Web UI**: Dioxus, compiled to WebAssembly, a new design. **App**: Jetpack
+  Compose around a core in Rust, everything 2.6.1 does, its concept kept.
+  **CLI**: 4.x's commands, as a client like any other, so that they work from
+  other machines too.
 
 ## v3 logins
 
 - **TLS 1.3 only**, X25519MLKEM768, a P-384 certificate. Breeze Core makes its
   own on first start, and the app pins it when pairing; your own certificate
   can be given instead. Plain HTTP is served to a reverse proxy on the same
-  machine and to nobody else.
+  machine, or one that was named (`BREEZE_PROXY`), and to nobody else.
 - **A device is two keys**, Ed25519 and ML-DSA-65. Both sign the SHA3-512 of
   the same message, and both must verify.
 - **The server has the same two keys**, and proves itself with them in every
@@ -164,14 +165,8 @@ its own screens.
 - A page that wants to know something once asks when it is opened, and it is
   forgotten when it is closed.
 
-## Order
-
-1. `breeze-unit` and `breeze-login`: done.
-2. The store and its import; the server; v3; programs, timers, the stream:
-   done. Asking Midea for a unit's key, and backups, still are not.
-3. The web UI: done, but for that. `crates/breeze-web/build.sh` makes it, and
-   the server is compiled with what that leaves in `dist/`.
-4. The app: there, but for its release and a real phone. 5. The CLI. Then packages, then the other ports.
+## What holds it together
 
 Tests against 4.4.0 stay the rule: the same requests to both, the same
-answers, wherever v5 means to answer the same.
+answers, wherever v5 means to answer the same; its packages, upgraded; its
+last app, updated.

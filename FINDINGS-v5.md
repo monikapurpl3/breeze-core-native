@@ -269,3 +269,30 @@ end nobody had to pair, type or press anything. On the way there:
 - How any of this does on a real phone. An emulator is good for comparing two,
   not for the numbers.
 - The app in a car, on a phone with a real hinge, and looking for new units.
+
+## Packages and systems
+
+- **One static file for every Linux**, also with aws-lc's C and assembly: zig
+  0.16 builds it for musl without a word. x86-64 8.0 MB, ARM64 6.4 MB; the
+  packages 3.3 MB. Two zigs that fill their shared cache at the same time can
+  wait for each other for ever, at no processor time.
+- **Under systemd**, with every restriction there is that lets it work
+  (exposure 1.5): a restart takes 64 ms, and replacing the program on a server
+  in use took 140 ms from the last answer to the next.
+- **Windows gives a program's first thread one megabyte**, and post-quantum
+  keys do not fit beside a command line parser there. Everything runs on a
+  thread with eight.
+- **4.4.0 on Windows could not start on a fresh system**: it wanted
+  `VCRUNTIME140.dll`, which is not part of Windows. Static now.
+- **What an upgrade finds is not what an installation makes.** The Windows
+  service kept 4.x's `AC_CONFIG` through the upgrade and would have begun with
+  an empty household; a container keeps its volume and nothing else.
+- **Proxies.** X25519MLKEM768 needs OpenSSL 3.5 (Debian 13, Ubuntu 26.04, RHEL
+  9.7) or Caddy 2.10. Debian 13's own Caddy is 2.6. Browsers fall back
+  silently, so a proxy that is too old looks perfectly well until the app
+  refuses it.
+- **A refusal has to say what is refused.** The app was given a server's address
+  with 4.x's `http://`, tried 4.x's pairing at a v5 server, got a 401 and told
+  its user that the key was wrong. Found while taking screenshots.
+- **Midea** answers whether it knows an account without a password: MSmartHome
+  with 10004, "user route does not exist", for one it does not.

@@ -26,8 +26,8 @@ no telemetry**. When your internet is down, your air conditioning still works.
 - **It is quick.** A tap shows on the screen at once, and the unit has done it
   in three quarters of a second. That is the unit's own pace: nothing waits
   for anything else.
-- **From anything at home**: a browser, the Android app with its widget and
-  Android Auto, the command line, `curl`.
+- **From anything at home**: a browser, the Android app and its widget, the
+  command line.
 - **It runs your programs itself.** Schedules, temperature curves and timers go
   off whether or not your phone is home, charged or awake.
 - **Everybody sees the same.** What one does shows on every other screen in the
