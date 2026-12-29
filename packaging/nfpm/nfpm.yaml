@@ -112,6 +112,14 @@ scripts:
   preremove: packaging/nfpm/scripts/preremove.sh
   postremove: packaging/nfpm/scripts/postremove.sh
 
+# These two run nothing of the above on an upgrade, only this.
+archlinux:
+  scripts:
+    postupgrade: packaging/nfpm/scripts/postinstall.sh
+apk:
+  scripts:
+    postupgrade: packaging/nfpm/scripts/postinstall.sh
+
 # zstd where the client can read it.
 #
 # dpkg has understood zstd since 1.21.18 (Debian 12, Ubuntu 22.04) and rpm since

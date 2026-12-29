@@ -40,14 +40,14 @@ fi
 
 # Upgrade vs fresh install: rpm %post passes $1=1 (install) or >=2 (upgrade);
 # dpkg postinst passes "configure" with the OLD version in $2 on upgrade (empty
-# on a first install). On an upgrade, refresh a running service so the new
-# binary takes effect, and skip the banner.
+# on a first install); pacman and apk, the new version and then the old one. On
+# an upgrade, refresh a running service so the new binary takes effect, and
+# skip the banner.
 _upgrade=0
-if [ "${1:-}" = "configure" ]; then
-    [ -n "${2:-}" ] && _upgrade=1
-elif [ "${1:-0}" -ge 2 ] 2>/dev/null; then
-    _upgrade=1
-fi
+case "${1:-}" in
+configure | *.*) [ -n "${2:-}" ] && _upgrade=1 ;;
+[2-9] | [1-9][0-9]*) _upgrade=1 ;;
+esac
 
 if [ "$_upgrade" -eq 1 ]; then
     # From 4.x, and not started since: its files are there and v5's are not.
