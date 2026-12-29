@@ -340,6 +340,23 @@ impl Client {
         say(&self.wire, &self.api_key, "POST", path, &body).await
     }
 
+    /// The household's key.
+    pub fn api_key(&self) -> &str {
+        &self.api_key
+    }
+
+    /// With a key alone and no login: for what only home may do, and to see
+    /// that it is not enough for the rest.
+    pub async fn with_key(
+        &self,
+        key: &str,
+        method: &str,
+        path: &str,
+        body: Value,
+    ) -> Result<Value> {
+        say(&self.wire, key, method, path, &body).await
+    }
+
     /// Whether the server is a 4.x one.
     pub fn is_old(&self) -> bool {
         matches!(self.who, Who::Old(_))

@@ -11,7 +11,7 @@ use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
 use breeze_api::{Control, Mode, Swing};
-use breeze_app::{Action, App, Choice, Likes, Screen, Secrets, Shell, Stage, Theme};
+use breeze_app::{Action, App, Choice, Level, Likes, Screen, Secrets, Shell, Stage, Theme};
 use breeze_client::Admin;
 use breeze_server::door::Legacy;
 use breeze_server::start::{Settings, prepare};
@@ -652,4 +652,94 @@ fn pairing_once_more_keeps_the_old_login_until_there_is_a_new_one() {
     h.until("home", |s| s.stage == Stage::Home && !s.stale);
     assert_ne!(h.kept(), before);
     assert_eq!(h.now.servers.len(), 1);
+}
+
+#[test]
+fn what_is_only_asked_for_when_somebody_looks() {
+    let dir = Folder::new();
+    let s = Server::new(&dir);
+    let mut h = Held::paired(dir.join("phone"), &s);
+    h.until("the unit", |s| s.units[0].known);
+
+    h.app.act(Action::Report);
+    h.until("a report", |s| {
+        s.asked
+            .report
+            .as_ref()
+            .is_some_and(|r| !r.busy && r.all.len() > 8)
+    });
+    let r = h.now.asked.report.clone().unwrap();
+    assert!(r.all[0].lines.iter().any(|l| l.what == "Version"));
+    assert!(!r.raw.contains(KEY));
+
+    h.app.act(Action::Check);
+    h.until("all is well", |s| {
+        s.asked.checks.as_ref().is_some_and(|c| !c.busy)
+    });
+    let all = h.now.asked.checks.clone().unwrap().all;
+    // The second unit is not there, and nothing else is wrong.
+    let bad: Vec<_> = all
+        .iter()
+        .filter(|c| matches!(c.level, Level::Failed | Level::Warning))
+        .collect();
+    assert_eq!(
+        bad.iter().map(|c| &c.what[..]).collect::<Vec<_>>(),
+        ["Online", "Problems found"],
+        "{all:#?}"
+    );
+
+    // Another phone wants in, and this one lets it.
+    let mut other = Held::start(dir.join("other"));
+    other.app.unlocked(Secrets::Nothing);
+    other.app.act(Action::Pair {
+        url: s.url(),
+        key: KEY.into(),
+        label: "Gust-2".into(),
+    });
+    other.until("a code", |s| s.stage == Stage::Pairing);
+    h.app.act(Action::LetIn {
+        code: "NOPE-NOPE".into(),
+    });
+    h.until("no such code", |s| s.note.as_ref().is_some_and(|n| n.bad));
+    let code = other.now.code.clone().unwrap().code.to_lowercase();
+    h.app.act(Action::LetIn { code });
+    h.until("it is in", |s| {
+        s.note.as_ref().is_some_and(|n| n.text.contains("Gust-2"))
+    });
+    other.until("home", |s| s.stage == Stage::Home && !s.stale);
+    h.app.act(Action::Devices);
+    let named = |s: &Screen, n: &str| {
+        let d = s.asked.devices.as_ref()?;
+        d.all.iter().find(|d| d.label == n).cloned()
+    };
+    h.until("listed", |s| {
+        named(s, "Gust-1").is_some_and(|d| d.me && d.login == 3)
+            && named(s, "Gust-2").is_some_and(|d| !d.me)
+    });
+    // And out again.
+    let id = named(&h.now, "Gust-2").unwrap().id;
+    h.app.act(Action::PutOut { id });
+    h.until("not listed", |s| named(s, "Gust-2").is_none());
+    other.until("out", |s| {
+        s.stage == Stage::Welcome && s.welcome.error.is_some()
+    });
+
+    // At an address where nobody is, and at the one where it always was.
+    let row = h.now.servers[0].clone();
+    h.app.act(Action::ServerAt {
+        id: row.id,
+        urls: vec!["127.0.0.1:1".into(), row.url.clone(), row.url.clone()],
+    });
+    h.app.act(Action::Likes {
+        likes: Likes {
+            latency: true,
+            ..Likes::default()
+        },
+    });
+    h.until("there all the same", |s| {
+        !s.stale && s.servers[0].urls == ["https://127.0.0.1:1".to_string(), row.url.clone()]
+    });
+
+    h.app.act(Action::Done);
+    h.until("forgotten", |s| s.asked == Default::default());
 }

@@ -45,6 +45,11 @@ pub enum Action {
     ForgetServer {
         id: String,
     },
+    /// Where else a server is, best first.
+    ServerAt {
+        id: String,
+        urls: Vec<String>,
+    },
 
     Control {
         unit: String,
@@ -84,6 +89,33 @@ pub enum Action {
     DeleteProgram {
         id: String,
     },
+
+    /// Look for units that are not in yet.
+    Scan,
+    AddUnit {
+        ip: String,
+        #[serde(default)]
+        name: String,
+        #[serde(default)]
+        token: String,
+        #[serde(default)]
+        key: String,
+    },
+    /// The devices that are let in.
+    Devices,
+    /// Let in the one that shows this code.
+    LetIn {
+        code: String,
+    },
+    PutOut {
+        id: String,
+    },
+    /// Everything the server knows about itself.
+    Report,
+    /// Whether all is well.
+    Check,
+    /// Whoever asked has seen it, and left.
+    Done,
 
     Likes {
         likes: Likes,

@@ -6,6 +6,7 @@ use breeze_client::Card as Inner;
 use breeze_words::{Language, when};
 use serde::Serialize;
 
+use crate::asks::Asked;
 use crate::keep::Likes;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize)]
@@ -30,6 +31,8 @@ pub struct Screen {
     pub stale: bool,
     /// Why the server cannot be reached, once that has lasted for a while.
     pub lost: Option<String>,
+    /// How many milliseconds a question takes, if somebody wants to know.
+    pub took: Option<u64>,
     pub units: Vec<Card>,
     /// The unit that was on the screen last.
     pub seen: Option<String>,
@@ -39,6 +42,7 @@ pub struct Screen {
     /// can be put away.
     pub saved: u64,
     pub servers: Vec<ServerRow>,
+    pub asked: Asked,
     pub likes: Likes,
 }
 
@@ -75,6 +79,8 @@ pub struct ServerRow {
     pub id: String,
     pub name: String,
     pub url: String,
+    /// All of them, the one it was paired at first.
+    pub urls: Vec<String>,
     pub label: String,
     /// 2 is a login to a server that is still 4.x.
     pub login: u8,

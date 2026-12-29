@@ -9,6 +9,7 @@
 //! reports back. Nothing is locked, and nothing here waits for a phone.
 
 mod action;
+mod asks;
 mod core;
 mod keep;
 mod link;
@@ -16,6 +17,7 @@ mod names;
 mod screen;
 
 pub use action::{Action, Choice};
+pub use asks::{Asked, Check, Checks, DeviceRow, Devices, Level, Report, Scan};
 pub use core::{App, Shell};
 pub use keep::{Likes, Secrets, Theme};
 pub use names::suggest;

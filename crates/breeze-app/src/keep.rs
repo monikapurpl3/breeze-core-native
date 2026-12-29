@@ -154,6 +154,14 @@ impl Login {
         }
     }
 
+    pub fn version(&self) -> u8 {
+        match self {
+            Login::V3 { .. } => 3,
+            Login::Old { key: Some(_), .. } => 2,
+            Login::Old { .. } => 1,
+        }
+    }
+
     pub fn old(&self) -> Option<Old> {
         let Login::Old { token, key, .. } = self else {
             return None;

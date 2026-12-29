@@ -14,6 +14,7 @@ use tokio::sync::mpsc::{UnboundedReceiver, UnboundedSender, unbounded_channel};
 use tokio::task::JoinHandle;
 
 use crate::action::{Action, Choice};
+use crate::asks::{self, Answer, Asked, Checks, Report, Scan};
 use crate::keep::{self, Last, Likes, Login, Secrets, Server, Servers};
 use crate::link::{self, Heard, Tell};
 use crate::names::suggest;
@@ -33,7 +34,7 @@ pub struct App {
     _runtime: tokio::runtime::Runtime,
 }
 
-enum Msg {
+pub(crate) enum Msg {
     Unlocked(Secrets),
     Act(Action),
     /// What came of a change. It counts for as long as it is about the same
@@ -51,6 +52,9 @@ enum Msg {
         look: bool,
     },
     Saved(String),
+    Took(String, u64),
+    /// Something a page asked for, if it is still the same page.
+    Learnt(u64, Box<dyn FnOnce(&mut Asked) + Send>),
     Household(String, Household),
 }
 
@@ -94,7 +98,7 @@ fn words(wanted: &[String]) -> Language {
     Language::preferred(wanted.iter().map(|w| &w[..]))
 }
 
-fn unix() -> i64 {
+pub(crate) fn unix() -> i64 {
     let now = SystemTime::now().duration_since(UNIX_EPOCH);
     now.map_or(0, |d| d.as_secs() as i64)
 }
@@ -119,6 +123,9 @@ struct Core {
     note: Option<Note>,
     notes: u64,
     saved: u64,
+    /// What a page asked for, and how many have been.
+    asked: Asked,
+    page: u64,
 
     unlocked: bool,
     /// Whether the app is in front.
@@ -132,6 +139,7 @@ struct Core {
 
     fresh: bool,
     lost: Option<String>,
+    took: Option<u64>,
     cards: Vec<Card>,
     can: HashMap<String, Abilities>,
     programs: Vec<Program>,
@@ -171,6 +179,8 @@ impl Core {
             note: None,
             notes: 0,
             saved: 0,
+            asked: Asked::default(),
+            page: 0,
             unlocked: false,
             looking: true,
             visit: 0,
@@ -179,6 +189,7 @@ impl Core {
             waiting: Vec::new(),
             fresh: false,
             lost: None,
+            took: None,
             cards: Vec::new(),
             can: HashMap::new(),
             programs: Vec::new(),
@@ -212,6 +223,7 @@ impl Core {
         mut hear: UnboundedReceiver<Msg>,
         mut news: UnboundedReceiver<(u64, Heard)>,
     ) {
+        let mut round = tokio::time::interval(Duration::from_secs(15));
         loop {
             // A countdown moves by itself; nothing else does.
             let counting = self.looking && !self.timers.1.is_empty();
@@ -228,6 +240,7 @@ impl Core {
                 },
                 Some((visit, h)) = news.recv() => if visit == self.visit { self.heard(h) },
                 () = tick => {}
+                _ = round.tick(), if self.looking && self.likes.latency => self.measure(),
             }
             // Several at once are one new screen.
             while let Ok(m) = hear.try_recv() {
@@ -250,12 +263,9 @@ impl Core {
             id: s.id.clone(),
             name: s.name.clone(),
             url: s.login.urls().first().cloned().unwrap_or_default(),
+            urls: s.login.urls().to_vec(),
             label: s.label.clone(),
-            login: match s.login {
-                Login::V3 { .. } => 3,
-                Login::Old { key: Some(_), .. } => 2,
-                Login::Old { .. } => 1,
-            },
+            login: s.login.version(),
             active: active.is_some_and(|a| a.id == s.id),
         };
         let card = |c| {
@@ -278,12 +288,14 @@ impl Core {
             server: active.map(|s| s.name.clone()).unwrap_or_default(),
             stale: !self.fresh,
             lost: self.lost.clone(),
+            took: self.took.filter(|_| self.likes.latency),
             units: self.cards.iter().map(card).collect(),
             seen: self.seen.clone(),
             note: self.note.clone(),
             programs: self.programs.iter().map(program).collect(),
             saved: self.saved,
             servers: self.servers.all.iter().map(row).collect(),
+            asked: self.asked.clone(),
             likes: self.likes.clone(),
         }
     }
@@ -568,6 +580,8 @@ impl Core {
                     self.look_again();
                 }
             }
+            Msg::Learnt(n, f) if n == self.page => f(&mut self.asked),
+            Msg::Took(server, ms) if self.is_at(&server) => self.took = Some(ms),
             Msg::Saved(server) if self.is_at(&server) => self.saved += 1,
             Msg::Household(server, h) if self.is_at(&server) => self.take(unix(), h),
             _ => {}
@@ -682,6 +696,25 @@ impl Core {
                     self.keep();
                 }
             }
+            Action::ServerAt { id, urls } => {
+                let mut good: Vec<String> = Vec::new();
+                for u in urls.iter().filter(|u| !u.trim().is_empty()) {
+                    // To a v5 server only ever encrypted: that comes first.
+                    let u = link::addresses(u).swap_remove(0);
+                    if !good.contains(&u) {
+                        good.push(u);
+                    }
+                }
+                let s = self.servers.all.iter_mut().find(|s| s.id == id);
+                if let Some(s) = s.filter(|_| !good.is_empty()) {
+                    match &mut s.login {
+                        Login::V3 { profile, .. } => profile.urls = good,
+                        Login::Old { urls, .. } => *urls = good,
+                    }
+                    self.keep();
+                    self.connect();
+                }
+            }
             Action::ForgetServer { id } => {
                 self.servers.all.retain(|s| s.id != id);
                 if self.servers.active().is_none() {
@@ -780,6 +813,88 @@ impl Core {
                 c.delete_program(&id).await?;
                 Ok(None)
             }),
+            Action::Scan => {
+                self.asked.scan = Some(Scan {
+                    busy: true,
+                    ..Scan::default()
+                });
+                self.ask(|c, _, a| asks::scan(c, a));
+            }
+            Action::AddUnit {
+                ip,
+                name,
+                token,
+                key,
+            } => {
+                self.asked.scan.get_or_insert_default().adding = true;
+                let some = |s: String| Some(s.trim().to_string()).filter(|s| !s.is_empty());
+                let body = json!({"ip": ip.trim(), "name": some(name), "token": some(token), "key": some(key)});
+                let (tell, server) = (self.tell.clone(), self.here());
+                let a = self.answer();
+                self.go(true, move |c, l| async move {
+                    let r = c.ask::<Value>("POST", "/api/units", &body).await;
+                    a.set(|x| x.scan.get_or_insert_default().adding = false);
+                    let v = r?;
+                    let _ = tell.send(Msg::Saved(server));
+                    Ok(Some(l.home_added(v["name"].as_str().unwrap_or_default())))
+                });
+            }
+            Action::Devices => {
+                self.asked.devices.get_or_insert_default().busy = true;
+                self.ask(asks::devices);
+            }
+            Action::LetIn { code } => {
+                let (tell, server, a) = (self.tell.clone(), self.here(), self.answer());
+                self.go(false, move |c, l| async move {
+                    let body = json!({"code": code.trim().to_uppercase()});
+                    let path = "/api/auth/enroll/approve";
+                    let r = c.with_key(c.api_key(), "POST", path, body).await;
+                    asks::devices(c, l, a).await;
+                    match r {
+                        Ok(v) => {
+                            let _ = tell.send(Msg::Saved(server));
+                            let name = v["label"].as_str().unwrap_or_default();
+                            Ok(Some(l.app_let_in_done(name)))
+                        }
+                        Err(Error::Refused {
+                            status: 404, code, ..
+                        }) => Err(Error::Refused {
+                            status: 404,
+                            code,
+                            text: l.app_let_in_wrong().into(),
+                        }),
+                        Err(e) => Err(e),
+                    }
+                });
+            }
+            Action::PutOut { id } => {
+                let a = self.answer();
+                self.go(false, move |c, l| async move {
+                    let path = format!("/api/auth/devices/{id}");
+                    let r = c.with_key(c.api_key(), "DELETE", &path, Value::Null).await;
+                    asks::devices(c, l, a).await;
+                    r.map(|_| None)
+                });
+            }
+            Action::Report => {
+                self.asked.report = Some(Report {
+                    busy: true,
+                    ..self.asked.report.take().unwrap_or_default()
+                });
+                self.ask(asks::report);
+            }
+            Action::Check => {
+                self.asked.checks = Some(Checks {
+                    busy: true,
+                    all: vec![],
+                });
+                let login = self.servers.active().map_or(0, |s| s.login.version());
+                self.ask(move |c, l, a| asks::checks(c, l, login, a));
+            }
+            Action::Done => {
+                self.asked = Asked::default();
+                self.page += 1;
+            }
             Action::Likes { likes } => {
                 self.likes = likes;
                 keep::write(&self.dir, "likes.json", &self.likes);
@@ -793,6 +908,44 @@ impl Core {
         let own = self.likes.language.iter();
         let all: Vec<String> = own.chain(&self.wanted).cloned().collect();
         self.words = words(&all);
+    }
+
+    fn measure(&mut self) {
+        let Some(c) = self.client.clone().filter(|_| self.fresh) else {
+            self.took = None;
+            return;
+        };
+        let (tell, server) = (self.tell.clone(), self.here());
+        tokio::spawn(async move {
+            let t = std::time::Instant::now();
+            if c.get::<Value>("/api/version").await.is_ok() {
+                let _ = tell.send(Msg::Took(server, t.elapsed().as_millis() as u64));
+            }
+        });
+    }
+
+    fn answer(&self) -> Answer {
+        Answer {
+            tell: self.tell.clone(),
+            n: self.page,
+        }
+    }
+
+    /// Something a page wants to know.
+    fn ask<F>(&mut self, f: impl FnOnce(Arc<Client>, Language, Answer) -> F)
+    where
+        F: Future<Output = ()> + Send + 'static,
+    {
+        match self.client.clone() {
+            Some(c) => {
+                tokio::spawn(f(c, self.words, self.answer()));
+            }
+            None => {
+                let text = self.words.home_offline_banner();
+                self.asked = Asked::default();
+                self.say(text, true);
+            }
+        }
     }
 
     /// Ask the server for something, and say what came of it.

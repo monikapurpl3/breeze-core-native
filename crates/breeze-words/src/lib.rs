@@ -4,6 +4,7 @@
 //! something take it in the alphabetical order of the names in them. They are written in
 //! `words/`, and `build.rs` makes the functions.
 
+pub mod facts;
 pub mod program;
 pub mod unit;
 pub mod when;

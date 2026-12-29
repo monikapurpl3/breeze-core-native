@@ -551,6 +551,7 @@ name = "breeze-words"
 version = "5.0.0-alpha.0"
 dependencies = [
  "breeze-api",
+ "serde",
  "serde_json",
 ]
 
