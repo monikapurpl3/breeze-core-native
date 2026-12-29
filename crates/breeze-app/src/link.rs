@@ -234,7 +234,7 @@ async fn pair_somehow(
 /// Ends once somebody at one of the `http://` addresses has shown to be a 4.x
 /// server, by not knowing the first word of a v3 login. One at home lets an
 /// encrypted greeting hang, and nobody should have to wait until that is
-/// given up.
+/// given up. It is asked in plain, and so without the key.
 async fn four(ways: &[String]) {
     for w in ways.iter().filter(|w| w.starts_with("http://")) {
         let Ok(c) = Client::old(std::slice::from_ref(w), "", Old::Token(String::new())) else {
