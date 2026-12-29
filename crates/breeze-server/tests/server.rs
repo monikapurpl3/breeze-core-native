@@ -1184,7 +1184,7 @@ fn units_are_renamed_and_forgotten_and_everybody_hears_of_it() {
     local(async {
         let h = home(Legacy::Upgrade).await;
         let mut c = phone(&h).await;
-        let r = c.signed("GET", "/api/units/stream", &Value::Null);
+        let r = c.signed("GET", "/api/units/stream?all", &Value::Null);
         let mut events = c.send(r).await.into_body();
         let one = format!("/api/units/{BEDROOM}");
         let (status, v) = c.ask("PATCH", &one, json!({"name": "  Blue room "})).await;
@@ -1195,11 +1195,7 @@ fn units_are_renamed_and_forgotten_and_everybody_hears_of_it() {
                 json!({"id": BEDROOM, "name": "Blue room", "ip": "127.0.0.1", "port": h.unit_port, "has_v3_credentials": true})
             )
         );
-        hear(
-            &mut events,
-            &["event: changed\ndata: \"units\"", "\"Blue room\""],
-        )
-        .await;
+        hear(&mut events, &["event: household", "\"Blue room\""]).await;
         assert_eq!(
             c.ask("PATCH", &one, json!({"name": " "})).await.1["detail"],
             "name must not be empty"
@@ -1213,6 +1209,7 @@ fn units_are_renamed_and_forgotten_and_everybody_hears_of_it() {
             1
         );
         // The history went on through the new name.
+        c.ask("GET", "/api/units/state", Value::Null).await;
         let (_, v) = c.ask("GET", &format!("{one}/history"), Value::Null).await;
         assert_eq!(
             (&v["id"], &v["samples"][0]["operational_mode"]),
@@ -1253,7 +1250,7 @@ fn a_revoked_phone_stops_hearing() {
         lost.login(&me, &server).await;
         let mut streams = Vec::new();
         for c in [&mut lost, &mut admin] {
-            let r = c.signed("GET", "/api/units/stream", &Value::Null);
+            let r = c.signed("GET", "/api/units/stream?all", &Value::Null);
             let mut events = c.send(r).await.into_body();
             hear(&mut events, &["Bedroom"]).await;
             streams.push(events);
@@ -1264,9 +1261,9 @@ fn a_revoked_phone_stops_hearing() {
             .await;
         while let Some(f) = streams[0].frame().await {
             let f = f.unwrap().into_data().unwrap();
-            assert!(!std::str::from_utf8(&f).unwrap().contains("changed"));
+            assert!(!std::str::from_utf8(&f).unwrap().contains("devices"));
         }
-        hear(&mut streams[1], &["data: \"devices\""]).await;
+        hear(&mut streams[1], &["event: devices"]).await;
     });
 }
 

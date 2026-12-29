@@ -123,6 +123,9 @@ main { max-width: 1240px; margin: 0 auto; padding: .8rem 1rem 5rem; }
 /* ---- a unit ---- */
 
 .units { display: grid; grid-template-columns: repeat(auto-fill, minmax(min(100%, 350px), 1fr)); gap: 1rem; align-items: start; }
+/* As it was last time. If it takes longer than a moment, that shows. */
+.units[data-stale="true"] { animation: fade .4s .7s forwards; }
+@keyframes fade { to { opacity: .55; } }
 .unit { display: grid; gap: 1.1rem; padding: 1.2rem; border-radius: 26px; background: var(--card); border: 1px solid var(--line); --tone: var(--soft); transition: background var(--ease), border-color var(--ease); }
 .unit[data-tone="COOL"] { --tone: var(--cool); }
 .unit[data-tone="HEAT"] { --tone: var(--heat); }

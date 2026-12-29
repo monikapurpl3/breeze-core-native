@@ -1,5 +1,6 @@
 //! What this browser keeps: its login, and how its owner likes things.
 
+use breeze_api::Household;
 use breeze_client::{Client, Old, Profile, upgrade, upgrade_by};
 use breeze_login::keys::Identity;
 use breeze_login::{hex, unhex};
@@ -172,6 +173,7 @@ struct Login {
 }
 
 const LOGIN: &str = "breeze-login";
+const LAST: &str = "breeze-last";
 
 pub fn save_login(me: &Identity, profile: &Profile) {
     let l = Login {
@@ -183,6 +185,19 @@ pub fn save_login(me: &Identity, profile: &Profile) {
 
 pub fn forget_login() {
     remove(LOGIN);
+    remove(LAST);
+}
+
+/// The household as it was last seen here, and when.
+pub fn last_seen() -> Option<(i64, Household)> {
+    get(LAST).and_then(|s| serde_json::from_str(&s).ok())
+}
+
+pub fn remember(at: i64, h: &Household) {
+    set(
+        LAST,
+        &serde_json::to_string(&(at, h)).expect("our own types"),
+    );
 }
 
 /// The household's key, if this browser was ever told.
@@ -191,13 +206,15 @@ pub fn api_key() -> Option<String> {
     l.map(|l| l.profile.api_key).or_else(|| get("meow_ac_key"))
 }
 
-/// The client this browser is, if it is one. `true` if that was a 4.x login
-/// until just now.
-pub async fn login() -> Option<(Client, bool)> {
-    if let Some(l) = get(LOGIN).and_then(|s| serde_json::from_str::<Login>(&s).ok()) {
-        let me = Identity::from_seed(&unhex(&l.seed)?);
-        return Some((Client::new(&l.profile, me).ok()?, false));
-    }
+/// The client this browser is, if it is one.
+pub fn login() -> Option<Client> {
+    let l = get(LOGIN).and_then(|s| serde_json::from_str::<Login>(&s).ok())?;
+    let me = Identity::from_seed(&unhex(&l.seed)?);
+    Client::new(&l.profile, me).ok()
+}
+
+/// The client it becomes, if a 4.x panel left a login here.
+pub async fn old_login() -> Option<Client> {
     let key = get("meow_ac_key")?;
     let me = Identity::new();
     let id = JsFuture::from(old_key_id()).await.ok()?.as_string();
@@ -215,5 +232,5 @@ pub async fn login() -> Option<(Client, bool)> {
     save_login(&me, &profile);
     remove("meow_ac_device_token");
     let _ = JsFuture::from(old_forget()).await;
-    Some((Client::new(&profile, me).ok()?, true))
+    Client::new(&profile, me).ok()
 }

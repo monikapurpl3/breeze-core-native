@@ -12,7 +12,7 @@ mod unit;
 pub use control::{Control, FANS, Mode, Swing, TARGETS};
 pub use program::{Curve, Entry, Kind, Point, Program};
 pub use timer::{Timer, TimerKind, Wish};
-pub use unit::{Abilities, Device, Found, State, Unit};
+pub use unit::{Abilities, Device, Found, Household, State, Unit};
 
 /// Minutes past midnight in `HH:MM`, all five characters of it.
 pub fn minutes(hhmm: &str) -> Option<i64> {

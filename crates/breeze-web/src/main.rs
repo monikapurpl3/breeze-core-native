@@ -53,7 +53,7 @@ fn App() -> Element {
         });
         browser::window().set_onhashchange(Some(turned.as_ref().unchecked_ref()));
         turned.forget();
-        spawn(house.look());
+        house.look();
     });
     let l = house.words();
     let door = *house.door.read();
@@ -88,6 +88,7 @@ fn Home() -> Element {
     let house = use_context::<House>();
     let l = house.words();
     let mut adding = use_signal(|| false);
+    let stale = !*house.fresh.read();
     let ids = use_memo(move || {
         house
             .cards
@@ -98,8 +99,8 @@ fn Home() -> Element {
     });
     rsx! {
         h1 { class: "unseen", {l.web_units()} }
-        div { class: "units", for id in ids() { unit::UnitCard { key: "{id}", id } } }
-        if ids.read().is_empty() && house.lost.read().is_none() {
+        div { class: "units", "data-stale": "{stale}", for id in ids() { unit::UnitCard { key: "{id}", id } } }
+        if ids.read().is_empty() && !stale {
             div { class: "empty",
                 p { {l.home_no_units()} }
                 button { r#type: "button", onclick: move |_| adding.set(true), Icon { name: "plus" } {l.home_add_a_unit()} }

@@ -20,9 +20,10 @@ use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use subtle::ConstantTimeEq as _;
-use tokio::sync::{Mutex, mpsc, watch};
+use tokio::sync::{Mutex, Notify, mpsc, watch};
 use tokio::task::JoinSet;
 
+use crate::clock;
 use crate::door::{Door, Legacy, is_home};
 use crate::house::House;
 use crate::keep::Kept;
@@ -41,8 +42,8 @@ pub const FEATURES: [&str; 18] = [
     "control_feedback",
     "delete_unit",
     "device_pairing",
+    "household_stream",
     "live_stream",
-    "live_stream_topics",
     "metrics",
     "programs",
     "sleep_timer",
@@ -68,7 +69,8 @@ pub enum Topic {
     Devices,
 }
 
-const TOPICS: [&str; 4] = ["units", "programs", "timers", "devices"];
+/// How long a request waits for the login it belongs to.
+const OPENING: Duration = Duration::from_secs(3);
 
 pub struct App {
     pub door: RefCell<Door>,
@@ -78,6 +80,8 @@ pub struct App {
     pub record: RefCell<Record>,
     /// How often each topic has changed.
     pub news: watch::Sender<[u64; 4]>,
+    /// A login has been finished, well or not.
+    pub finished: Notify,
     pub scanning: Mutex<()>,
     pub about: About,
     pub api_key: String,
@@ -241,6 +245,9 @@ impl App {
         let parts: Vec<&str> = path.trim_matches('/').split('/').collect();
         let m = r.method.as_str();
         let sec = now as u64;
+        if let Some(h) = r.header("authorization") {
+            self.opened(h).await;
+        }
         // One line per route, and what it takes to be let in.
         match (m, parts.as_slice()) {
             ("GET", ["api", "health"]) => Ok(answer(200, &json!({"status": "ok"}))),
@@ -299,7 +306,7 @@ impl App {
             ("GET", ["units"]) => Ok(self.list()),
             ("POST", ["units"]) => self.add(r).await,
             ("GET", ["units", "state"]) => Ok(self.states().await),
-            ("GET", ["units", "stream"]) => Ok(self.stream(who)),
+            ("GET", ["units", "stream"]) => Ok(self.stream(who, r.path.ends_with("?all"))),
             ("GET", ["units", "scan"]) => self.scan(r).await,
             ("PATCH", ["units", id]) => self.rename(r, id),
             ("DELETE", ["units", id]) => self.forget(id),
@@ -327,6 +334,21 @@ impl App {
     /// Something clients keep a copy of has changed.
     pub fn tell(&self, about: Topic) {
         self.news.send_modify(|n| n[about as usize] += 1);
+    }
+
+    /// Wait for a login that is just being finished. On a connection that
+    /// carries several requests, the one after it may be here first.
+    async fn opened(&self, header: &str) {
+        let wait = async {
+            loop {
+                let finished = self.finished.notified();
+                if !self.door.borrow().opening(header) {
+                    return;
+                }
+                finished.await;
+            }
+        };
+        let _ = tokio::time::timeout(OPENING, wait).await;
     }
 
     /// Let the caller in, or the answer that does not. Who it is, for a
@@ -535,11 +557,9 @@ impl App {
             finish: String,
         }
         let finish = unbase64(&r.json::<Body>()?.finish)?;
-        self.door
-            .borrow_mut()
-            .finish(&finish)
-            .map(|_| empty())
-            .map_err(refused)
+        let done = self.door.borrow_mut().finish(&finish);
+        self.finished.notify_waiters();
+        done.map(|_| empty()).map_err(refused)
     }
 
     fn upgrade(&self, r: &Request, old: &str, now: u64) -> Out {
@@ -673,32 +693,86 @@ impl App {
         Ok(answer(200, &units::outcome(&control, &unit, &done)))
     }
 
-    /// Every unit now, and then whatever changes, for as long as somebody
+    /// What there is, and then whatever changes, for as long as somebody
     /// listens. While they do, the units are read more often.
-    fn stream(self: &Rc<Self>, who: &str) -> Reply {
+    ///
+    /// `whole` is everything a screen shows, in one piece, again whenever
+    /// something in it is another one. Without it, it is the units' states,
+    /// which is what 4.x's apps know.
+    fn stream(self: &Rc<Self>, who: &str, whole: bool) -> Reply {
         let (tx, rx) = mpsc::channel::<Bytes>(64);
         let (app, who) = (self.clone(), who.to_string());
-        tokio::task::spawn_local(async move { app.feed(&who, tx).await });
+        tokio::task::spawn_local(async move { app.feed(&who, tx, whole).await });
         let mut r = reply(200, "text/event-stream", Events(rx).boxed_unsync());
         r.headers_mut()
             .insert("x-accel-buffering", HeaderValue::from_static("no"));
         r
     }
 
+    /// Everything a screen shows: a [`breeze_api::Household`].
+    fn household(&self) -> Value {
+        let now = clock::unix();
+        let (mut units, mut abilities) = (Vec::new(), serde_json::Map::new());
+        for (unit, live) in self.house.borrow().all() {
+            let v = match &live {
+                Some(l) => look(unit.last(l.now())),
+                None => look(Err(unit.away(NO_KEY))),
+            };
+            units.push(v);
+            if let Some(a) = live.and_then(|l| l.known_abilities()) {
+                abilities.insert(unit.id.to_string(), units::abilities(unit.id, &a));
+            }
+        }
+        let timers = self.timers.borrow();
+        json!({
+            "units": units,
+            "abilities": abilities,
+            "programs": **self.programs.borrow(),
+            "timers": timers.iter().map(|t| t.view(now)).collect::<Vec<_>>(),
+            "addresses": self.about.addresses,
+        })
+    }
+
     /// Ends when the listener is gone, is no longer welcome, or is so far
     /// behind that it must be stuck: then it comes back to a fresh start.
-    async fn feed(&self, who: &str, tx: mpsc::Sender<Bytes>) {
+    async fn feed(&self, who: &str, tx: mpsc::Sender<Bytes>, whole: bool) {
+        let tell = |kind: &str, v: &Value| {
+            let text = format!("event: {kind}\ndata: {v}\n\n");
+            tx.try_send(text.into()).is_ok()
+        };
         let mut news = self.news.subscribe();
         loop {
             let seen = *news.borrow_and_update();
-            let mut units = JoinSet::new();
+            let (mut following, mut learning) = (JoinSet::new(), JoinSet::new());
             for (unit, live) in self.house.borrow().all() {
-                units.spawn_local(follow(unit, live, tx.clone()));
+                let Some(live) = live else {
+                    if !whole && tx.try_send(state(Err(unit.away(NO_KEY)))).is_err() {
+                        return;
+                    }
+                    continue;
+                };
+                // From here on nothing it does is missed; what it did until
+                // now is told below, or right here.
+                let mut states = live.follow();
+                let now = *states.borrow_and_update();
+                let known = now.state.is_some() || now.trouble.is_some();
+                if !whole && known && tx.try_send(state(unit.last(now))).is_err() {
+                    return;
+                }
+                if whole && live.known_abilities().is_none() {
+                    let live = live.clone();
+                    learning.spawn_local(async move { live.abilities().await.is_ok() });
+                }
+                following.spawn_local(follow(unit, live, states, tx.clone()));
+            }
+            if whole && !tell("household", &self.household()) {
+                return;
             }
             // Until there are other units, or other names for them.
             let mut now = seen;
             while now[Topic::Units as usize] == seen[Topic::Units as usize] {
                 let before = now;
+                let mut again = false;
                 tokio::select! {
                     // Also how a listener that left without a word is found.
                     () = tokio::time::sleep(KEEPALIVE) => {
@@ -707,11 +781,12 @@ impl App {
                         }
                     }
                     () = tx.closed() => return,
-                    Some(done) = units.join_next() => {
+                    Some(done) = following.join_next() => {
                         if !matches!(done, Ok(true)) {
                             return;
                         }
                     }
+                    Some(learnt) = learning.join_next() => again = matches!(learnt, Ok(true)),
                     r = news.changed() => {
                         if r.is_err() || !self.door.borrow().knows(who) {
                             return;
@@ -719,47 +794,54 @@ impl App {
                         now = *news.borrow_and_update();
                     }
                 }
-                // Not what is new, only that something is: whoever keeps a
-                // copy asks for it again.
-                for (i, topic) in TOPICS.iter().enumerate() {
-                    let text = format!("event: changed\ndata: \"{topic}\"\n\n");
-                    if now[i] != before[i] && tx.try_send(text.into()).is_err() {
-                        return;
-                    }
+                let is_new = |t: Topic| now[t as usize] != before[t as usize];
+                again |= is_new(Topic::Programs) || is_new(Topic::Timers);
+                if whole && again && !is_new(Topic::Units) && !tell("household", &self.household())
+                {
+                    return;
+                }
+                // Who they are is for the home network only, not for here.
+                if whole && is_new(Topic::Devices) && !tell("devices", &Value::Null) {
+                    return;
                 }
             }
         }
     }
 }
 
-/// Tell a listener all about one unit. `false` if it stopped listening.
+fn look(v: Result<units::View<'_>, units::Away<'_>>) -> Value {
+    match v {
+        Ok(v) => serde_json::to_value(v),
+        Err(e) => serde_json::to_value(e),
+    }
+    .expect("our own types")
+}
+
+/// What a unit does, as an event.
+fn state(v: Result<units::View<'_>, units::Away<'_>>) -> Bytes {
+    let text = match v {
+        Ok(v) => serde_json::to_string(&v),
+        Err(e) => serde_json::to_string(&e),
+    };
+    format!("event: state\ndata: {}\n\n", text.expect("our own types")).into()
+}
+
+/// Tell a listener whatever a unit does from now on. `false` if it stopped
+/// listening.
 async fn follow(
     unit: crate::keep::Unit,
-    live: Option<breeze_unit::run::Unit>,
+    live: breeze_unit::run::Unit,
+    mut states: watch::Receiver<breeze_unit::run::Snapshot>,
     tx: mpsc::Sender<Bytes>,
 ) -> bool {
-    let event = |look: Result<_, _>| -> Bytes {
-        let v = match look {
-            Ok(v) => serde_json::to_string(&v),
-            Err(e) => serde_json::to_string(&e),
-        };
-        format!("event: state\ndata: {}\n\n", v.expect("our own types")).into()
-    };
-    let Some(live) = live else {
-        return tx.try_send(event(Err(unit.away(NO_KEY)))).is_ok();
-    };
     let _looking = live.watching();
-    let mut news = live.follow();
-    loop {
-        let now = *news.borrow_and_update();
-        let known = now.state.is_some() || now.trouble.is_some();
-        if known && tx.try_send(event(unit.last(now))).is_err() {
+    while states.changed().await.is_ok() {
+        let now = *states.borrow_and_update();
+        if tx.try_send(state(unit.last(now))).is_err() {
             return false;
         }
-        if news.changed().await.is_err() {
-            return true;
-        }
     }
+    true
 }
 
 /// An event stream's body.

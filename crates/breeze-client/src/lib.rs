@@ -91,15 +91,15 @@ pub type Result<T> = std::result::Result<T, Error>;
 /// API key is a secret; the rest is not.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Profile {
-    /// `https://192.0.2.7:8420`.
-    pub url: String,
+    /// `https://192.0.2.7:8420`, and other ways to the same server.
+    pub urls: Vec<String>,
     pub api_key: String,
     /// The server's identity: both public keys, base64.
     pub server: String,
-    /// The key of its certificate, base64, unless that is one everybody
-    /// trusts.
+    /// The keys of the certificates that are its own, base64. Those that
+    /// everybody trusts need not be here.
     #[serde(default)]
-    pub pin: Option<String>,
+    pub pins: Vec<String>,
 }
 
 /// How a client says who it is.
@@ -116,9 +116,18 @@ enum Who {
 #[derive(Default)]
 struct Session {
     speaker: Option<Speaker>,
+    /// The end of its login, for the first request to take along.
+    finish: Option<Value>,
     /// How many there have been: whoever finds one dead must not throw away
     /// the next.
     number: u64,
+}
+
+/// What one request carries.
+struct Ticket {
+    headers: Vec<(&'static str, String)>,
+    session: u64,
+    finish: Option<Value>,
 }
 
 pub struct Client {
@@ -132,12 +141,10 @@ impl Client {
         let bad = |what: &str| Error::Untrusted(format!("the saved {what} is damaged: pair again"));
         let read = |s: &str| STANDARD.decode(s).ok();
         let server = read(&p.server).and_then(|b| Public::from_bytes(&b));
-        let trust = match &p.pin {
-            Some(pin) => Trust::Pinned(read(pin).ok_or_else(|| bad("certificate"))?),
-            None => Trust::Public,
-        };
+        let pins: Option<Vec<_>> = p.pins.iter().map(|p| read(p)).collect();
+        let trust = Trust::Pinned(pins.ok_or_else(|| bad("certificate"))?);
         Ok(Client {
-            wire: Wire::new(&p.url, trust)?,
+            wire: Wire::new(&p.urls, trust)?,
             api_key: p.api_key.clone(),
             who: Who::V3 {
                 me: Box::new(me),
@@ -150,7 +157,7 @@ impl Client {
     /// For a 4.x server, with the login it gave this device.
     pub fn old(url: &str, api_key: &str, login: Old) -> Result<Client> {
         Ok(Client {
-            wire: Wire::new(url, Trust::Public)?,
+            wire: Wire::new(&[url.into()], Trust::Public)?,
             api_key: api_key.into(),
             who: Who::Old(login),
         })
@@ -185,84 +192,101 @@ impl Client {
             1
         };
         loop {
-            let (headers, session) = self.headers(method, path, &body).await?;
-            let bytes = match self.wire.send(method, path, &headers, body.clone()).await {
-                Ok((200..=299, bytes)) => bytes,
-                Ok((status, bytes)) => {
-                    let e = Error::read(status, &bytes);
-                    if lives > 0 && self.forgotten(&e, session).await {
-                        lives -= 1;
-                        continue;
-                    }
-                    return Err(e);
+            let ticket = self.ticket(method, path, &body).await?;
+            let sent = async {
+                match self
+                    .wire
+                    .send(method, path, &ticket.headers, body.clone())
+                    .await?
+                {
+                    (200..=299, bytes) => Ok(bytes),
+                    (status, bytes) => Err(Error::read(status, &bytes)),
                 }
-                Err(Error::Unreachable(_)) if lives > 0 => {
-                    lives -= 1;
-                    self.wire.refresh();
-                    continue;
+            };
+            let e = match self.along(ticket.finish, sent).await {
+                Ok(b) => {
+                    let b = if b.is_empty() { b"null" } else { &b[..] };
+                    return serde_json::from_slice(b).map_err(|e| Error::Garbled(e.to_string()));
                 }
-                Err(e) => return Err(e),
+                Err(e) => e,
             };
-            let bytes = if bytes.is_empty() {
-                b"null"
-            } else {
-                &bytes[..]
-            };
-            return serde_json::from_slice(bytes).map_err(|e| Error::Garbled(e.to_string()));
+            if !self.is_worth_another(&e, ticket.session).await || lives == 0 {
+                return Err(e);
+            }
+            lives -= 1;
         }
     }
 
-    /// Everything that happens from now on, for as long as it is read.
+    /// Everything there is, and whatever happens from now on, for as long as
+    /// it is read.
     pub async fn listen(&self) -> Result<Live> {
-        let path = "/api/units/stream";
+        let path = "/api/units/stream?all";
         let mut lives = 1;
         loop {
-            let (headers, session) = self.headers("GET", path, &[]).await?;
-            match self.wire.open(path, &headers).await? {
-                (200, body) => return Ok(Live::new(body)),
-                (status, body) => {
-                    let e = Error::read(status, &body.rest().await);
-                    if lives == 0 || !self.forgotten(&e, session).await {
-                        return Err(e);
-                    }
-                    lives -= 1;
+            let ticket = self.ticket("GET", path, &[]).await?;
+            let opened = async {
+                match self.wire.open(path, &ticket.headers).await? {
+                    (200, body) => Ok(Live::new(body)),
+                    (status, body) => Err(Error::read(status, &body.rest().await)),
                 }
+            };
+            match self.along(ticket.finish, opened).await {
+                Err(e) if lives > 0 && self.is_worth_another(&e, ticket.session).await => {
+                    lives -= 1
+                }
+                r => return r,
             }
         }
     }
 
-    /// Whether a refusal only means that the server has forgotten the
-    /// session: then it is over, and the next request begins another.
-    async fn forgotten(&self, e: &Error, number: u64) -> bool {
-        let Error::Refused { code, .. } = e else {
-            return false;
-        };
-        let Who::V3 { session, .. } = &self.who else {
-            return false;
-        };
-        if code == "no_session" {
-            let mut s = session.lock().await;
-            if s.number == number {
-                s.speaker = None;
-            }
-        }
-        // A request that was sent twice on the way is just signed anew.
-        code == "no_session" || code == "replay"
-    }
-
-    /// What a request has to carry, and by which session.
-    async fn headers(
+    /// Do it, and finish a login on the same trip, if there is one to finish.
+    /// The server lets the one wait for the other.
+    async fn along<T>(
         &self,
-        method: &str,
-        path: &str,
-        body: &[u8],
-    ) -> Result<(Vec<(&'static str, String)>, u64)> {
-        let key = ("x-api-key", self.api_key.clone());
+        finish: Option<Value>,
+        it: impl Future<Output = Result<T>>,
+    ) -> Result<T> {
+        let Some(finish) = finish else {
+            return it.await;
+        };
+        let (finished, r) = tokio::join!(self.say("/api/v3/finish", finish), it);
+        finished?;
+        r
+    }
+
+    /// Whether a failure is one that the next try does not run into: a
+    /// connection that was dead, a session the server has forgotten.
+    async fn is_worth_another(&self, e: &Error, number: u64) -> bool {
+        match (e, &self.who) {
+            (Error::Unreachable(_), _) => {
+                self.wire.refresh();
+                true
+            }
+            (Error::Refused { code, .. }, Who::V3 { session, .. }) => {
+                if code == "no_session" {
+                    let mut s = session.lock().await;
+                    if s.number == number {
+                        s.speaker = None;
+                    }
+                }
+                // One that was sent twice on the way is just signed anew.
+                code == "no_session" || code == "replay"
+            }
+            _ => false,
+        }
+    }
+
+    /// What a request has to carry.
+    async fn ticket(&self, method: &str, path: &str, body: &[u8]) -> Result<Ticket> {
         let (me, server, session) = match &self.who {
             Who::Old(o) => {
-                let mut all = o.headers(method, path, body);
-                all.push(key);
-                return Ok((all, 0));
+                let mut headers = o.headers(method, path, body);
+                headers.push(("x-api-key", self.api_key.clone()));
+                return Ok(Ticket {
+                    headers,
+                    session: 0,
+                    finish: None,
+                });
             }
             Who::V3 {
                 me,
@@ -273,15 +297,20 @@ impl Client {
         // Whoever comes while somebody logs in waits for that login.
         let mut s = session.lock().await;
         if s.speaker.is_none() {
-            s.speaker = Some(self.login(me, server).await?);
+            let (speaker, finish) = self.login(me, server).await?;
+            (s.speaker, s.finish) = (Some(speaker), Some(finish));
             s.number += 1;
         }
         let speaker = s.speaker.as_mut().expect("just now");
-        let header = speaker.header(method, path, body);
-        Ok((vec![("authorization", header)], s.number))
+        Ok(Ticket {
+            headers: vec![("authorization", speaker.header(method, path, body))],
+            session: s.number,
+            finish: s.finish.take(),
+        })
     }
 
-    async fn login(&self, me: &Identity, server: &Public) -> Result<Speaker> {
+    /// A session, and what still has to be sent for it to be one.
+    async fn login(&self, me: &Identity, server: &Public) -> Result<(Speaker, Value)> {
         let (login, hello) = Login::new(me);
         let v = self
             .say("/api/v3/hello", json!({"hello": STANDARD.encode(hello)}))
@@ -291,9 +320,7 @@ impl Client {
         let (speaker, finish) = login.reply(me, server, &reply).ok_or_else(|| {
             Error::Untrusted("it is not the one this device was paired with".into())
         })?;
-        self.say("/api/v3/finish", json!({"finish": STANDARD.encode(finish)}))
-            .await?;
-        Ok(speaker)
+        Ok((speaker, json!({"finish": STANDARD.encode(finish)})))
     }
 
     /// Before there is a session.

@@ -31,7 +31,7 @@ fn bytes(v: &Value) -> Result<Vec<u8>> {
 
 /// `label` is what this device is called in the server's list.
 pub async fn pair(url: &str, api_key: &str, label: &str, me: &Identity) -> Result<Pairing> {
-    let wire = Wire::new(url, Trust::Anything)?;
+    let wire = Wire::new(&[url.into()], Trust::Anything)?;
     let (device, offer) = Device::offer(me);
     let body = json!({"offer": STANDARD.encode(offer), "label": label});
     let v = say(&wire, api_key, "POST", "/api/v3/pair", &body).await?;
@@ -83,32 +83,33 @@ impl Pairing {
     /// The same, with whatever certificate there is: for a proxy that has one
     /// only this household knows. Only for a person to decide.
     pub fn finish_anyway(&self) -> Profile {
-        profile(&self.url, &self.api_key, &self.server, self.wire.unknown())
+        let pins = self.wire.unknown().into_iter().collect();
+        profile(&self.url, &self.api_key, &self.server, pins)
     }
 }
 
-fn profile(url: &str, api_key: &str, server: &Public, pin: Option<Vec<u8>>) -> Profile {
+fn profile(url: &str, api_key: &str, server: &Public, pins: Vec<Vec<u8>>) -> Profile {
     Profile {
-        url: url.into(),
+        urls: vec![url.into()],
         api_key: api_key.into(),
         server: STANDARD.encode(server.as_bytes()),
-        pin: pin.map(|p| STANDARD.encode(p)),
+        pins: pins.iter().map(|p| STANDARD.encode(p)).collect(),
     }
 }
 
 /// A profile of a server whose identity is known, if the certificate it was
-/// reached with is its own, or needs nobody's word.
+/// reached with is its own, or needs nobody's word. Its own is remembered in
+/// any case: at home it may be reached without the proxy.
 async fn known(wire: &Wire, url: &str, api_key: &str, server: &Public) -> Result<Profile> {
-    let seen = wire.unknown();
-    if let Some(seen) = &seen {
-        let v = say(wire, api_key, "GET", "/api/v3/certificate", &Value::Null).await?;
-        if bytes(&v["key"])? != *seen || !server.vouched(seen, &bytes(&v["signature"])?) {
-            return Err(Error::Untrusted(
-                "its certificate is not its own: somebody may be in between".into(),
-            ));
-        }
+    let v = say(wire, api_key, "GET", "/api/v3/certificate", &Value::Null).await?;
+    let own = bytes(&v["key"])?;
+    let vouched = server.vouched(&own, &bytes(&v["signature"])?);
+    if !vouched || wire.unknown().is_some_and(|seen| seen != own) {
+        return Err(Error::Untrusted(
+            "its certificate is not its own: somebody may be in between".into(),
+        ));
     }
-    Ok(profile(url, api_key, server, seen))
+    Ok(profile(url, api_key, server, vec![own]))
 }
 
 /// Turn a login from 4.x into a v3 one, for `me`. The old one is gone then.
@@ -149,7 +150,7 @@ async fn register(
     mut headers: Vec<(&'static str, String)>,
     body: Vec<u8>,
 ) -> Result<Profile> {
-    let wire = Wire::new(url, Trust::Anything)?;
+    let wire = Wire::new(&[url.into()], Trust::Anything)?;
     headers.push(("x-api-key", api_key.into()));
     let v: Value = match wire.send("POST", UPGRADE, &headers, body).await? {
         (200, b) => serde_json::from_slice(&b).map_err(|e| Error::Garbled(e.to_string()))?,

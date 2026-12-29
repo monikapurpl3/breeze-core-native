@@ -19,7 +19,7 @@ const SILENCE_MS: u64 = 40_000;
 /// For the same code as elsewhere; the browser does not ask us.
 pub enum Trust {
     Public,
-    Pinned(#[allow(dead_code)] Vec<u8>),
+    Pinned(#[allow(dead_code)] Vec<Vec<u8>>),
     Anything,
 }
 
@@ -50,8 +50,12 @@ pub struct Wire {
 }
 
 impl Wire {
-    pub fn new(url: &str, _: Trust) -> Result<Wire> {
-        let base = url.trim().trim_end_matches('/').to_string();
+    /// A page talks to the server it is from, and to no other.
+    pub fn new(urls: &[String], _: Trust) -> Result<Wire> {
+        let base = urls
+            .first()
+            .map_or("", |u| u.trim().trim_end_matches('/'))
+            .to_string();
         Ok(Wire { base })
     }
 

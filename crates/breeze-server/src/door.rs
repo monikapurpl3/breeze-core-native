@@ -315,6 +315,11 @@ impl Door {
         Ok(id)
     }
 
+    /// See [`Gate::opening`].
+    pub fn opening(&self, header: &str) -> bool {
+        self.gate.opening(header)
+    }
+
     pub fn check(
         &mut self,
         header: &str,

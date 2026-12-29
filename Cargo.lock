@@ -365,7 +365,6 @@ dependencies = [
  "sha3 0.12.0",
  "tokio",
  "tokio-rustls",
- "tower-service",
  "wasm-bindgen",
  "wasm-bindgen-futures",
  "web-sys",

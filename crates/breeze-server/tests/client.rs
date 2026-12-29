@@ -111,7 +111,7 @@ fn pair_ask_and_listen() {
         let h = home().await;
         let me = Identity::new();
         let p = paired(&h, &me).await;
-        assert!(p.pin.is_some(), "its own certificate, vouched for");
+        assert_eq!(p.pins.len(), 1, "its own certificate, vouched for");
         let c = Client::new(&p, again(&me)).unwrap();
         let units = c.units().await.unwrap();
         assert_eq!(
@@ -123,7 +123,10 @@ fn pair_ask_and_listen() {
             ("Attic", false, true)
         );
         let mut live = c.listen().await.unwrap();
-        assert!(matches!(live.next().await.unwrap(), Event::Unit(u) if u.id == "7"));
+        let Event::Household(first) = live.next().await.unwrap() else {
+            panic!("everything, first of all")
+        };
+        assert_eq!((&first.units, first.programs.len()), (&units, 0));
 
         let curve = Program {
             name: "Day".into(),
@@ -140,9 +143,8 @@ fn pair_ask_and_listen() {
             id: String::new(),
         };
         let saved = c.save(&curve).await.unwrap();
-        assert_eq!(
-            live.next().await.unwrap(),
-            Event::Changed("programs".into())
+        assert!(
+            matches!(live.next().await.unwrap(), Event::Household(h) if h.programs == [saved.clone()])
         );
         assert_eq!(
             c.save(&Program {
@@ -225,7 +227,7 @@ fn a_restarted_server_is_logged_in_to_again_without_a_word() {
         // certificate, and nothing of the session.
         let (port, _) = start(&h.dir, 0).await;
         let moved = Profile {
-            url: format!("https://127.0.0.1:{port}"),
+            urls: vec![format!("https://127.0.0.1:{port}")],
             ..p
         };
         let c2 = Client::new(&moved, again(&me)).unwrap();
@@ -241,6 +243,40 @@ fn a_restarted_server_is_logged_in_to_again_without_a_word() {
 }
 
 #[test]
+fn whichever_address_answers_is_good() {
+    local(async {
+        let (h, other) = (home().await, home().await);
+        let me = Identity::new();
+        let p = paired(&h, &me).await;
+        // The first says nothing at all, the second is somebody else's.
+        let deaf = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let deaf = format!("https://{}", deaf.local_addr().unwrap());
+        let urls = vec![deaf, other.url.clone(), h.url.clone()];
+        let c = Client::new(&Profile { urls, ..p.clone() }, again(&me)).unwrap();
+        let began = std::time::Instant::now();
+        let mut live = c.listen().await.unwrap();
+        assert!(matches!(live.next().await.unwrap(), Event::Household(_)));
+        assert!(
+            began.elapsed() < Duration::from_millis(900),
+            "{:?}",
+            began.elapsed()
+        );
+        // And the next time it goes there at once.
+        c.refresh();
+        let began = std::time::Instant::now();
+        c.units().await.unwrap();
+        assert!(
+            began.elapsed() < Duration::from_millis(140),
+            "{:?}",
+            began.elapsed()
+        );
+        let nowhere = vec!["https://127.0.0.1:9".into(), other.url.clone()];
+        let c = Client::new(&Profile { urls: nowhere, ..p }, again(&me)).unwrap();
+        assert!(matches!(c.units().await, Err(Error::Unreachable(_))));
+    });
+}
+
+#[test]
 fn somebody_else_is_not_believed() {
     local(async {
         let (h, other) = (home().await, home().await);
@@ -248,7 +284,7 @@ fn somebody_else_is_not_believed() {
         let p = paired(&h, &me).await;
         // Another server with another certificate: not even spoken to.
         let wrong = Profile {
-            url: other.url.clone(),
+            urls: vec![other.url.clone()],
             ..p.clone()
         };
         let e = Client::new(&wrong, again(&me))

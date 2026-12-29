@@ -20,6 +20,9 @@ use crate::door::is_home;
 /// What it was started with.
 pub struct About {
     pub at: SocketAddr,
+    /// Where it can be reached at home, if it listens to more than this
+    /// machine: for an app that knows it by a name from outside.
+    pub addresses: Vec<String>,
     pub home: PathBuf,
     pub own_certificate: bool,
     pub state_log: Option<PathBuf>,

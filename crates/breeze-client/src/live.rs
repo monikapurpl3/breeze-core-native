@@ -1,16 +1,18 @@
 //! Listening: server-sent events, as far as Breeze Core uses them.
 
-use breeze_api::Unit;
+use breeze_api::{Household, Unit};
 
 use crate::{Error, Result, wire};
 
 #[derive(Debug, Clone, PartialEq)]
 pub enum Event {
+    /// Everything, as it is now: first of all, and whenever a part of it
+    /// is another one.
+    Household(Box<Household>),
     /// What a unit does now.
     Unit(Unit),
-    /// Something there may be a copy of has changed: `units`, `programs`,
-    /// `timers` or `devices`.
-    Changed(String),
+    /// Some device was let in, or put out.
+    Devices,
 }
 
 /// What happens, as it happens. Dropping it stops it.
@@ -60,7 +62,8 @@ fn read(frame: &[u8]) -> Option<Event> {
     };
     let data = line("data")?;
     match line("event") {
-        Some("changed") => serde_json::from_str(data).ok().map(Event::Changed),
+        Some("household") => serde_json::from_str(data).ok().map(Event::Household),
+        Some("devices") => Some(Event::Devices),
         Some("state") => serde_json::from_str(data).ok().map(Event::Unit),
         _ => None,
     }
@@ -72,12 +75,12 @@ mod tests {
 
     #[test]
     fn frames() {
-        let mut t = b": keepalive\n\nevent: changed\ndata: \"timers\"\n\nevent: state\ndata: {\"id\":\"1\",\"name\":\"A\",\"ip\":\"x\"}\n\nevent: st".to_vec();
+        let mut t = b": keepalive\n\nevent: household\ndata: {\"units\":[]}\n\nevent: state\ndata: {\"id\":\"1\",\"name\":\"A\",\"ip\":\"x\"}\n\nevent: st".to_vec();
         let all: Vec<_> = std::iter::from_fn(|| frame(&mut t))
             .map(|f| read(&f))
             .collect();
         assert_eq!(all[0], None);
-        assert_eq!(all[1], Some(Event::Changed("timers".into())));
+        assert_eq!(all[1], Some(Event::Household(Box::default())));
         assert!(matches!(&all[2], Some(Event::Unit(u)) if u.id == "1" && u.state.is_none()));
         assert_eq!((all.len(), &t[..]), (3, &b"event: st"[..]));
     }

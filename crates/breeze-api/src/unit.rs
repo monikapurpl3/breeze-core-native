@@ -1,8 +1,10 @@
 //! What a unit is, does, and can do; and the devices that may ask.
 
+use std::collections::HashMap;
+
 use serde::{Deserialize, Serialize};
 
-use crate::{Mode, Swing};
+use crate::{Mode, Program, Swing, Timer};
 
 /// A unit, and what is known of it now.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -48,6 +50,19 @@ pub struct Abilities {
     pub max_target_temperature: f64,
     pub supports_eco: bool,
     pub supports_turbo: bool,
+}
+
+/// Everything a screen shows, as it is now.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+#[serde(default)]
+pub struct Household {
+    pub units: Vec<Unit>,
+    /// By the unit's id, for the ones that have said.
+    pub abilities: HashMap<String, Abilities>,
+    pub programs: Vec<Program>,
+    pub timers: Vec<Timer>,
+    /// Where the server can be reached at home, without a name.
+    pub addresses: Vec<String>,
 }
 
 /// A unit that answered a scan.

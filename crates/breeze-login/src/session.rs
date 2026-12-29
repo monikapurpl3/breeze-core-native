@@ -356,6 +356,17 @@ impl Gate {
         Ok(o.device)
     }
 
+    /// Whether a request is of a session whose `FINISH` is still on its way:
+    /// a device sends both at once, to wait for one answer and not for two.
+    /// Then it is worth waiting for, a moment.
+    pub fn opening(&self, header: &str) -> bool {
+        let name = header
+            .strip_prefix("Breeze3 ")
+            .and_then(|h| h.split('.').next());
+        name.and_then(unhex)
+            .is_some_and(|n: Name| self.pending.contains_key(&n))
+    }
+
     /// The device was revoked, or got new keys: out, now.
     pub fn expel(&mut self, device: &Id) {
         self.open.retain(|_, o| o.device != *device);

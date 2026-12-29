@@ -22,6 +22,10 @@ cp static/breeze.css static/icon.svg static/start.js dist/a/new/
 # Another build is another address, so that browsers may keep this one forever.
 hash=$(cd dist/a/new && find . -type f | LC_ALL=C sort | xargs cat | sha256sum | cut -c1-12)
 mv dist/a/new "dist/a/$hash"
-sed "s/HASH/$hash/g" static/index.html > dist/index.html
+# Told of every script at the start, the browser asks for all of them at once,
+# and not for one after it has read another.
+links=$(cd "dist/a/$hash" && find snippets -name '*.js' ! -name patch_console.js ! -name hydrate.js | LC_ALL=C sort |
+    sed "s|.*|<link rel=\"modulepreload\" href=\"/a/$hash/&\">|")
+awk -v links="$links" '/rel="preload"/ {print links} {print}' static/index.html | sed "s/HASH/$hash/g" > dist/index.html
 find dist -type f -exec brotli -q 11 --rm {} +
 find dist -type f -printf '%s %P\n' | awk '{n += $1; print} END {print n, "in all"}'

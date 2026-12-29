@@ -17,7 +17,10 @@ impl Admin {
     /// `http://127.0.0.1` needs none.
     pub fn new(url: &str, api_key: &str, pin: Option<Vec<u8>>) -> Result<Admin> {
         Ok(Admin {
-            wire: Wire::new(url, pin.map_or(Trust::Public, Trust::Pinned))?,
+            wire: Wire::new(
+                &[url.into()],
+                pin.map_or(Trust::Public, |p| Trust::Pinned(vec![p])),
+            )?,
             api_key: api_key.into(),
         })
     }

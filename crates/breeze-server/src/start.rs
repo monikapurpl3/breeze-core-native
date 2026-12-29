@@ -16,7 +16,7 @@ use tokio::net::TcpListener;
 use tokio::sync::watch;
 
 use crate::api::{App, Certificate, VERSION};
-use crate::door::{Door, Legacy, UPGRADE_FOR};
+use crate::door::{Door, Legacy, UPGRADE_FOR, is_home};
 use crate::house::House;
 use crate::keep::{self, Devices, Kept, Server};
 use crate::report::About;
@@ -135,6 +135,13 @@ pub async fn prepare(
         }
         _ => {}
     }
+    let at = listener.local_addr()?;
+    let reached = match at.ip() {
+        ip if ip.is_unspecified() => breeze_unit::find::own_address().await.map(Into::into),
+        ip => Some(ip).filter(|ip| is_home(*ip) && !ip.is_loopback()),
+    };
+    let addresses = reached.map(|ip| format!("https://{}", SocketAddr::new(ip, at.port())));
+    let addresses = addresses.into_iter().collect();
     let app = Rc::new(App {
         door: RefCell::new(door),
         house: RefCell::new(House::new(units)),
@@ -142,9 +149,11 @@ pub async fn prepare(
         timers: RefCell::new(timers),
         record: RefCell::default(),
         news: watch::Sender::default(),
+        finished: tokio::sync::Notify::new(),
         scanning: tokio::sync::Mutex::default(),
         about: About {
             at: listener.local_addr()?,
+            addresses,
             home: s.home.clone(),
             own_certificate: s.cert.is_none(),
             state_log: s.state_log.clone(),

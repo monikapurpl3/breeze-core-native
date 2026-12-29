@@ -3,7 +3,7 @@
 use std::collections::HashMap;
 use std::rc::Rc;
 
-use breeze_api::{Abilities, Control, Program, State, Timer};
+use breeze_api::{Abilities, Control, Household, Program, State, Timer, Unit};
 use breeze_client::{Card, Client, Event};
 use breeze_words::Language;
 use dioxus::core::spawn_forever;
@@ -26,6 +26,8 @@ pub enum Door {
 #[derive(Clone, Copy)]
 pub struct House {
     pub door: Signal<Door>,
+    /// Whether what is shown is how it is, and not how it was last time.
+    pub fresh: Signal<bool>,
     /// Why the server cannot be reached, while it cannot.
     pub lost: Signal<Option<String>>,
     pub cards: Signal<Vec<Card>>,
@@ -42,6 +44,8 @@ pub struct House {
     client: Signal<Option<Rc<Client>>>,
     /// Which visit this is: what an earlier one began must stop.
     visit: Signal<u32>,
+    /// When it was last written down what there is.
+    noted: Signal<i64>,
 }
 
 impl House {
@@ -49,6 +53,7 @@ impl House {
     pub fn new() -> House {
         House {
             door: Signal::new(Door::Looking),
+            fresh: Signal::new(false),
             lost: Signal::new(None),
             cards: Signal::new(Vec::new()),
             can: Signal::new(HashMap::new()),
@@ -59,6 +64,7 @@ impl House {
             likes: Signal::new(Likes::load()),
             client: Signal::new(None),
             visit: Signal::new(0),
+            noted: Signal::new(0),
         }
     }
 
@@ -102,16 +108,60 @@ impl House {
 
     // ---- coming and going ----------------------------------------------------------
 
-    pub async fn look(mut self) {
-        match browser::login().await {
-            Some((c, moved)) => {
-                if moved {
-                    self.say(self.words().web_moved_over());
-                }
-                self.enter(c);
+    /// Whoever was here before sees at once what there was, and it is brought
+    /// up to date underneath.
+    pub fn look(mut self) {
+        if let Some(c) = browser::login() {
+            if let Some((at, h)) = browser::last_seen() {
+                self.show(at, h);
             }
-            None => self.door.set(Door::Outside { thrown_out: false }),
+            return self.enter(c);
         }
+        spawn_forever(async move {
+            match browser::old_login().await {
+                Some(c) => {
+                    self.say(self.words().web_moved_over());
+                    self.enter(c);
+                }
+                None => self.door.set(Door::Outside { thrown_out: false }),
+            }
+        });
+    }
+
+    /// `h` is what there is, or was at some moment.
+    fn show(mut self, at: i64, h: Household) {
+        let old = std::mem::take(&mut *self.cards.write());
+        let card = |u: Unit| match old.iter().find(|c| c.unit.id == u.id) {
+            // What somebody just asked for is still on its way.
+            Some(o) => {
+                let mut o = o.clone();
+                o.heard(u);
+                o
+            }
+            None => Card::new(u),
+        };
+        self.cards.set(h.units.into_iter().map(card).collect());
+        self.can.set(h.abilities);
+        self.programs.set(h.programs);
+        self.timers.set((at, h.timers));
+    }
+
+    /// Write down what there is, for the next time; not for every change.
+    fn remember(mut self) {
+        let now = browser::now();
+        if now - *self.noted.peek() < 5 {
+            return;
+        }
+        self.noted.set(now);
+        let (at, timers) = self.timers.peek().clone();
+        let h = Household {
+            units: self.cards.peek().iter().map(|c| c.unit.clone()).collect(),
+            abilities: self.can.peek().clone(),
+            programs: self.programs.peek().clone(),
+            timers,
+            addresses: Vec::new(),
+        };
+        browser::remember(at, &h);
     }
 
     pub fn enter(mut self, c: Client) {
@@ -127,7 +177,8 @@ impl House {
         *self.visit.write() += 1;
         browser::forget_login();
         self.client.set(None);
-        self.cards.set(Vec::new());
+        self.fresh.set(false);
+        self.show(0, Household::default());
         self.door.set(Door::Outside { thrown_out });
     }
 
@@ -140,6 +191,7 @@ impl House {
                 Err(e) if e.is_stranger() => return self.leave(true),
                 Err(e) => e,
             };
+            self.fresh.set(false);
             // A break of a moment is nobody's concern.
             if wait > 500 {
                 self.lost.set(Some(why.to_string()));
@@ -149,71 +201,30 @@ impl House {
         }
     }
 
-    async fn listen(
-        mut self,
-        c: &Rc<Client>,
-        visit: u32,
-        wait: &mut u64,
-    ) -> breeze_client::Result<()> {
-        let units = c.units().await?;
-        let old = std::mem::take(&mut *self.cards.write());
-        let card = |u: breeze_api::Unit| match old.iter().find(|c| c.unit.id == u.id) {
-            // What somebody just asked for is still on its way.
-            Some(o) => {
-                let mut o = o.clone();
-                o.heard(u);
-                o
-            }
-            None => Card::new(u),
-        };
-        self.cards.set(units.into_iter().map(card).collect());
-        self.programs.set(c.programs().await?);
-        self.ask_timers(c).await?;
+    async fn listen(mut self, c: &Client, visit: u32, wait: &mut u64) -> breeze_client::Result<()> {
         let mut live = c.listen().await?;
-        self.lost.set(None);
-        *wait = 500;
-        for id in self.cards.peek().iter().map(|c| c.unit.id.clone()) {
-            self.ask_abilities(c.clone(), id);
-        }
         loop {
             let event = live.next().await?;
             if *self.visit.peek() != visit {
                 return Ok(());
             }
             match event {
+                Event::Household(h) => {
+                    self.show(browser::now(), *h);
+                    self.fresh.set(true);
+                    self.lost.set(None);
+                    *wait = 500;
+                }
                 Event::Unit(u) => {
                     let mut cards = self.cards.write();
                     if let Some(c) = cards.iter_mut().find(|c| c.unit.id == u.id) {
                         c.heard(u);
                     }
                 }
-                Event::Changed(what) => match &what[..] {
-                    "programs" => self.programs.set(c.programs().await?),
-                    "timers" => self.ask_timers(c).await?,
-                    "devices" => *self.devices.write() += 1,
-                    // Another one, another name: begin again.
-                    _ => return Box::pin(self.listen(c, visit, wait)).await,
-                },
+                Event::Devices => *self.devices.write() += 1,
             }
+            self.remember();
         }
-    }
-
-    async fn ask_timers(mut self, c: &Client) -> breeze_client::Result<()> {
-        let t = c.timers().await?;
-        self.timers.set((browser::now(), t));
-        Ok(())
-    }
-
-    fn ask_abilities(mut self, c: Rc<Client>, id: String) {
-        if self.can.peek().contains_key(&id) {
-            return;
-        }
-        spawn_forever(async move {
-            // One that is gone cannot say. It is asked again next time.
-            if let Ok(a) = c.abilities(&id).await {
-                self.can.write().insert(id, a);
-            }
-        });
     }
 
     // ---- units ----------------------------------------------------------------------
