@@ -1,8 +1,8 @@
 //! Saying when. Every moment is the server's: it says what its own clock will
 //! show, and how many seconds that is away.
 
+use crate::Language;
 use breeze_api::Timer;
-use breeze_words::Language;
 
 /// Days since 1970 of a date in the Gregorian calendar.
 fn day_number(y: i64, m: i64, d: i64) -> i64 {

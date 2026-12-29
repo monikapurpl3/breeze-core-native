@@ -2,12 +2,13 @@
 
 use breeze_api::{Control, Curve, Entry, Kind, Mode, Point, Program, Swing, minutes};
 use breeze_words::Language;
+use breeze_words::unit::{fan_name, mode_name, swing_name};
+use breeze_words::when;
 use dioxus::prelude::*;
 
 use crate::house::House;
 use crate::parts::{Choice, Dialog, Field, Icon, Sure, Switch};
-use crate::unit::{Fan, PowerSwitch, fan_name, mode_name, swing_name};
-use crate::when;
+use crate::unit::{Fan, PowerSwitch};
 
 /// A scene in a line: "cool, 24°, fan auto, flaps both".
 fn scene(house: House, c: &Control) -> String {

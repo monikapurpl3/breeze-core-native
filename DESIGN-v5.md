@@ -3,7 +3,8 @@
 A new codebase, not 4.x tidied up. 4.x's crates stay in this branch only as
 the reference the new ones are tested against, and go when that is done.
 Linux (the main distributions) and Windows first; every other port after
-5.0.0. `main` stays 4.x.
+5.0.0. `main` stays 4.x. What was measured on the way is in
+[FINDINGS-v5.md](FINDINGS-v5.md).
 
 ## What it is for
 

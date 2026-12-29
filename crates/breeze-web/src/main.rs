@@ -10,7 +10,6 @@ mod parts;
 mod programs;
 mod settings;
 mod unit;
-mod when;
 
 use dioxus::prelude::*;
 use wasm_bindgen::JsCast as _;

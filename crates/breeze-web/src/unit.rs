@@ -2,47 +2,14 @@
 
 use breeze_api::{Abilities, Control, FANS, Kind, Mode, Program, State, Swing, TimerKind, Wish};
 use breeze_client::Card;
-use breeze_words::Language;
+use breeze_words::unit::{fan_name, mode_name, refusal};
+use breeze_words::when;
 use dioxus::prelude::*;
 use serde::Deserialize;
 
 use crate::browser;
-use crate::house::{House, refusal};
+use crate::house::House;
 use crate::parts::{Choice, Dialog, Field, Icon, Sure, Switch};
-use crate::when;
-
-pub fn mode_name(l: Language, m: Mode) -> &'static str {
-    match m {
-        Mode::Auto => l.mode_auto(),
-        Mode::Cool => l.mode_cool(),
-        Mode::Dry => l.mode_dry(),
-        Mode::Heat => l.mode_heat(),
-        Mode::FanOnly => l.mode_fan(),
-        Mode::Unknown => "?",
-    }
-}
-
-pub fn fan_name(l: Language, f: u8) -> String {
-    match f {
-        20 => l.fan_speed_silent().into(),
-        40 => l.fan_speed_low().into(),
-        60 => l.fan_speed_medium().into(),
-        80 => l.fan_speed_high().into(),
-        100 => l.fan_speed_max().into(),
-        102 => l.fan_speed_auto().into(),
-        other => format!("{other} %"),
-    }
-}
-
-pub fn swing_name(l: Language, s: Swing) -> &'static str {
-    match s {
-        Swing::Off => l.swing_off(),
-        Swing::Vertical => l.swing_vertical(),
-        Swing::Horizontal => l.swing_horizontal(),
-        Swing::Both => l.swing_both(),
-        Swing::Unknown => "?",
-    }
-}
 
 /// The modes a unit has: all of them, as long as it has not said.
 pub fn modes(can: Option<&Abilities>) -> Vec<Mode> {

@@ -1,0 +1,209 @@
+# Breeze Core v5: findings
+
+What was measured, found out and got wrong while making v5, with how it was
+measured, so that nobody has to find it out again. What v5 is to be is in
+[DESIGN-v5.md](DESIGN-v5.md). Added to as the work goes on; the last section
+says what is not known yet.
+
+"4.4.0" is the released version. Measured in December 2026 on three real
+units, a Windows 11 PC (32 threads) and a Linux server (an 8th-generation
+laptop i5).
+
+## The air conditioners
+
+Everything a person waits for is in here. ~190 exchanges, all three units
+alike.
+
+| | |
+|---|---|
+| connecting | ~5 ms |
+| the handshake | ~50 ms, now and then 1 s |
+| after the handshake | deaf for just over 500 ms: 500 ignored, 520 answered |
+| a request in that time | is lost **and starts the wait again**. One every 100 ms got no answer until it stopped |
+| a read, or a change | 718 ms; 98 % within 713-760, the rest one cycle later (~1430), about 1 % never |
+| what a unit can do | 614 ms |
+| four requests at once | 719, 1442, 2165, 2885 ms: one after the other, none lost |
+| a second connection | is allowed, and shares the same queue |
+| the answer to a change | is the new state |
+| silence | the unit hangs up 30 s after the last request |
+
+- So nothing is parallel within a unit, everything is between units, and
+  reading the state back after a change is 718 wasted ms.
+- A change sent while a routine read is under way waits for it. With a read
+  every 3 s, one four-tap change in twelve took a cycle longer. Every 5 s is
+  enough to notice the unit's own remote.
+- Units refuse things and say so only by not doing them: no flap moves while
+  the unit is off, eco is often for cooling only.
+- Finding them: a unit answers a broadcast directly, which a firewall drops
+  as something nobody asked for. Asking every address one by one works. Both
+  together find three units in 1.7 s.
+
+## Why 4.x felt slow
+
+- **It was never the processor.** 4.4.0 used 17.5 s of it in 5 days.
+- After half an hour of nobody asking, 4.4.0 lets its connections go. The next
+  request pays for a new one: connecting, the handshake, a fixed wait of
+  1000 ms, a read. ~1.8 s to see something, ~2.5 s to change something.
+- **Opening the app** adds its own: it asks one thing, waits, asks the next,
+  and shows nothing until it has the answers. If the first of a server's
+  addresses does not answer, it waits for that to fail before it tries the
+  second.
+
+What v5 does about each: the connections stay open and the states are read
+all along, so there is always an answer; the wait after the handshake is as
+long as it has to be; everything a screen shows is one answer, on the same
+trip as the end of the login; a client shows what it saw last time before it
+asks; all addresses are tried, 150 ms apart.
+
+## v5 next to 4.4.0
+
+### On real units
+
+| | 4.4.0 | v5 |
+|---|---|---|
+| first look at three units after a start | 1814 ms | 905 ms |
+| another look a second later | 721 ms | 1 ms |
+| a look after 12 s | 723 ms | 1 ms |
+| a change | 748-1468 ms | 747 ms (90 % within 758) |
+
+Changes through v5's web UI, over TLS, from the tap: on the screen within a
+few frames, done by the unit after ~780 ms, and on a second browser's screen
+in the same moment. Four quick taps: 1.53-1.62 s, two exchanges, in 11 of 12.
+
+The answers are the same. States, abilities, changes and refusals compared on
+the three units; 62 requests for programs, timers and settings sent to both,
+of which 52 were identical and the rest differed in the words of a refusal, a
+random id, and one timer that straddled a second.
+
+### Under load, without units
+
+Every unit's state asked for over and over, on the Windows PC.
+
+| | a second, 32 at once | processor time each |
+|---|---|---|
+| 4.4.0, unencrypted, v1 token | 55,285 | 120 us |
+| v5, unencrypted, v1 token | 38,037 | 25 us |
+| v5, TLS 1.3 post-quantum, v3 login | 62,184 | 15 us |
+
+v5 does this on one thread. The encrypted row is the fast one because it is
+HTTP/2: many requests in one packet. VTune finds no place where the time goes:
+the largest single item of v5's own code is about 2 %, the rest is the
+network, the allocator and encryption. There is nothing left worth tuning.
+
+### Opening the web UI
+
+A real Chrome, second visit, median of five, over a line with a delay added
+to every trip.
+
+| delay | units on the screen | and current |
+|---|---|---|
+| 0 ms | 97 ms | 153 ms |
+| 50 ms | 159 ms | 338 ms |
+| 150 ms | 292 ms | 650 ms |
+
+Before the household was remembered and everything came in one answer, it was
+five trips one after the other after the page had loaded, and nothing on the
+screen until the third.
+
+## Size and memory
+
+### The server
+
+| | 4.4.0 | v5 |
+|---|---|---|
+| program, Linux | 3.0 MB | 6.9 MB |
+| program, Windows | 2.5 MB | 5.0 MB |
+| memory, all of it (Linux) | 6.5 MB | 7.7 MB |
+| memory that is its own | 4.4 MB | 1.0 MB |
+| threads | 17 | 1 |
+| processor time in 40 s of idling | 2.5 ms, units not read | 3.3 ms, units read all along |
+
+- v5 is larger on purpose: built for speed (4.x for size), with TLS and the
+  post-quantum cryptography in it. The web UI is 0.37 MB of it, compressed.
+- "All of it" counts the program's own file as far as it is in memory, which
+  the system can drop and read again. "Its own" is what the program has made.
+- Linux numbers are of v5 linked to the system's libc, 4.4.0's of a static
+  build. The packages will be static too, and then this is measured again.
+
+### The app
+
+2.6.1 is the whole current app, in Flutter. "Empty" is a Dioxus app that shows
+one number: the least a Dioxus app can be. Both release builds, on an Android
+16 emulator (x86_64), eleven cold starts each, taken in turn.
+
+| | 2.6.1 (Flutter) | empty, Dioxus |
+|---|---|---|
+| start, until its first picture | 772 ms | 805 ms |
+| memory | 78 MB | 150 MB: 83, and 67 in the process Android draws web pages in |
+| APK | 61.5 MB for three kinds of processor, 18-21 MB of that for each | 4.4 MB for one kind |
+
+- Dioxus on Android draws in the system's WebView. That is where the memory
+  goes and most of the start, and an app can do little about either.
+- So 3.0 will start about as fast as 2.6.1, not faster, and use about twice
+  the memory. What it can do much better is what comes after: 2.6.1's first
+  picture is an empty one that then waits for the server, 3.0's can have the
+  household in it.
+- Dioxus has a renderer of its own, Blitz, that needs no WebView. It calls
+  itself a beta with many bugs and missing features, wants an alpha of the
+  next Dioxus, and has support for screen readers. Being tried.
+- The same empty app as a debug build took twice as long, and is what the
+  tool makes unless told otherwise.
+
+## v3 logins
+
+| | |
+|---|---|
+| a login | ~1.2 ms of processor time on either side |
+| what it sends | 1280 bytes there, 4541 back, 3389 there |
+| checking a request | 2.6-3.2 us |
+| the same with a signature on each | 157 us, and 3373 bytes more per request |
+
+- Signing once per login gives nothing up, because the session's secret is
+  worked out by both sides and never sent. A proxy that ends the encryption
+  sees every request and can neither make one nor change one; a test does
+  exactly that. Handing out a secret after the login would have given it to
+  the proxy as well.
+- The certificate an app sees while it pairs could be somebody else's. So the
+  server signs its certificate's key with the identity that the pairing code
+  has just proved.
+- A revoked device's open stream has to be ended too. Its next request being
+  refused is not enough: it does not need one.
+- Checked against a second implementation, in Python on OpenSSL, written from
+  the design and not from the code.
+
+## Clocks
+
+- 4.x looks at its schedules every half minute, so they went off up to 30 s
+  late. Sleeping until the minute turns is exact, and wakes less often.
+- 4.x keeps a timer as a time on the wall clock. "In an hour" was an hour
+  wrong in the two nights a year when the clocks change. A moment is kept now.
+- A time that is skipped in spring happens at the end of the skipped hour; one
+  that comes twice in autumn happens once.
+
+## Traps
+
+- `wasm-opt --all-features` uses features no browser has. Name them.
+- In Dioxus, `width` on an `<input>` is the HTML attribute, not the style.
+- Dioxus tells about "mounted" elements only with a feature switched on.
+  Without it a dialog is in the page and never opens, without a word.
+- Dialogs are the browser's own `<dialog>`: focus, Escape and the page behind
+  are then right without any code.
+- Tests that wait for a real minute to turn take a minute. The clock has an
+  offset for them, and the waiting itself stays real.
+- Measuring two apps while something compiles measures the compiler. Filming
+  the screen of an emulator measures the filming. An emulator that has run for
+  an hour takes twice as long for everything: start it fresh, take the two in
+  turn, and let the app hold back its first picture until it has something in
+  it, so that Android's own clock can be used.
+
+## Not known yet
+
+- The web UI in Firefox and Safari; only Chromium so far.
+- Moving a 4.x panel's login over in a real browser. The code it uses is
+  tested, the browser's part is not.
+- A unit that really gets another address from the router.
+- `ml-dsa` and `ml-kem`, the post-quantum halves, have not been audited by
+  anybody independent. Every use is paired with Ed25519 or X25519, so breaking
+  them alone gains nothing.
+- How any of this does on a real phone, and with how much memory once there is
+  a whole app. An emulator is good for comparing two, not for the numbers.
