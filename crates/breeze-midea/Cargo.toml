@@ -1,6 +1,6 @@
 [package]
 name = "breeze-midea"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 description = "The one thing only Midea can give: a V3 unit's token and key, from the account it is paired with"
 edition = "2024"
 license.workspace = true

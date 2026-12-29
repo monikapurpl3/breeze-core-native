@@ -1,6 +1,6 @@
 [package]
 name = "breeze-web"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 description = "Breeze Core's web UI"
 edition = "2024"
 license.workspace = true

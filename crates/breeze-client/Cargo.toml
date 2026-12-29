@@ -1,6 +1,6 @@
 [package]
 name = "breeze-client"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 description = "A client of Breeze Core: pairing, logging in, asking, listening. For the web UI, the app and the command line"
 edition = "2024"
 license.workspace = true

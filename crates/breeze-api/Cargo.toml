@@ -1,6 +1,6 @@
 [package]
 name = "breeze-api"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 description = "What Breeze Core and its clients say to each other: the shapes, and the rules they keep"
 edition = "2024"
 license.workspace = true

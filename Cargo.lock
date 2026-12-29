@@ -285,7 +285,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-api"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -293,7 +293,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-app"
-version = "3.0.0-alpha.1"
+version = "3.0.0"
 dependencies = [
  "base64 0.23.1",
  "breeze-api",
@@ -312,7 +312,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-client"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "base64 0.23.1",
  "breeze-api",
@@ -379,7 +379,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-login"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "ed25519-dalek",
  "getrandom 0.4.4",
@@ -393,7 +393,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-midea"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "base64 0.23.1",
  "breeze-client",
@@ -417,7 +417,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-unit"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "aes 0.9.4",
  "breeze-proto",
@@ -429,7 +429,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-web"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "breeze-api",
  "breeze-client",
@@ -447,7 +447,7 @@ dependencies = [
 
 [[package]]
 name = "breeze-words"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 dependencies = [
  "breeze-api",
  "serde",

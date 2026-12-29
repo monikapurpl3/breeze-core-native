@@ -1,6 +1,6 @@
 [package]
 name = "breeze-app"
-version = "3.0.0-alpha.1"
+version = "3.0.0"
 description = "The Breeze app without its screen: what it knows, what it does, and what there is to show"
 edition = "2024"
 license.workspace = true

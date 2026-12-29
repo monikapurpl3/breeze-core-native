@@ -1,6 +1,6 @@
 [package]
 name = "breeze-unit"
-version = "5.0.0-alpha.0"
+version = "5.0.0"
 description = "One air conditioner: its wire format, its connection, and what it is doing now"
 edition = "2024"
 license.workspace = true
