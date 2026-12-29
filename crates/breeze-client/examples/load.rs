@@ -16,7 +16,7 @@ async fn main() {
     let me = Identity::new();
     let seconds = Duration::from_secs(5);
     let c = match a.get(2) {
-        Some(t) => Client::old(url, key, Old::Token(t.clone())).unwrap(),
+        Some(t) => Client::old(std::slice::from_ref(url), key, Old::Token(t.clone())).unwrap(),
         None => {
             let p = pair(url, key, "load test", &me).await.unwrap();
             // Whoever started this approves it.

@@ -20,7 +20,7 @@ use std::fmt;
 
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD;
-use breeze_api::{Abilities, Control, Program, Timer, Unit, Wish};
+use breeze_api::{Abilities, Control, Household, Program, Timer, Unit, Wish};
 use breeze_login::keys::{Identity, Public};
 use breeze_login::session::{Login, Speaker};
 use serde::de::DeserializeOwned;
@@ -32,7 +32,7 @@ pub use admin::Admin;
 pub use card::Card;
 pub use live::{Event, Live};
 pub use old::Old;
-pub use pairing::{Pairing, pair, upgrade, upgrade_by};
+pub use pairing::{OldPairing, Pairing, pair, pair_old, upgrade, upgrade_by};
 pub use wire::sleep;
 use wire::{Trust, Wire};
 
@@ -155,9 +155,9 @@ impl Client {
     }
 
     /// For a 4.x server, with the login it gave this device.
-    pub fn old(url: &str, api_key: &str, login: Old) -> Result<Client> {
+    pub fn old(urls: &[String], api_key: &str, login: Old) -> Result<Client> {
         Ok(Client {
-            wire: Wire::new(&[url.into()], Trust::Public)?,
+            wire: Wire::new(urls, Trust::Old)?,
             api_key: api_key.into(),
             who: Who::Old(login),
         })
@@ -220,13 +220,25 @@ impl Client {
     /// Everything there is, and whatever happens from now on, for as long as
     /// it is read.
     pub async fn listen(&self) -> Result<Live> {
-        let path = "/api/units/stream?all";
+        let old = matches!(self.who, Who::Old(_));
+        // 4.x only tells what the units do. The rest is asked for, now and
+        // whenever this client has changed something itself.
+        let path = if old {
+            "/api/units/stream"
+        } else {
+            "/api/units/stream?all"
+        };
+        let first = if old {
+            Some(self.household().await?)
+        } else {
+            None
+        };
         let mut lives = 1;
         loop {
             let ticket = self.ticket("GET", path, &[]).await?;
             let opened = async {
                 match self.wire.open(path, &ticket.headers).await? {
-                    (200, body) => Ok(Live::new(body)),
+                    (200, body) => Ok(Live::new(body, first.clone())),
                     (status, body) => Err(Error::read(status, &body.rest().await)),
                 }
             };
@@ -328,7 +340,24 @@ impl Client {
         say(&self.wire, &self.api_key, "POST", path, &body).await
     }
 
+    /// Whether the server is a 4.x one.
+    pub fn is_old(&self) -> bool {
+        matches!(self.who, Who::Old(_))
+    }
+
     // ---- what there is to ask --------------------------------------------------
+
+    /// Everything a screen shows, asked for in parts, as any server knows
+    /// them. What it does not know is not there.
+    pub async fn household(&self) -> Result<Household> {
+        let (units, programs, timers) = tokio::join!(self.units(), self.programs(), self.timers());
+        Ok(Household {
+            units: units?,
+            programs: programs.unwrap_or_default(),
+            timers: timers.unwrap_or_default(),
+            ..Household::default()
+        })
+    }
 
     /// All units and what they do, the ones that are gone too.
     pub async fn units(&self) -> Result<Vec<Unit>> {

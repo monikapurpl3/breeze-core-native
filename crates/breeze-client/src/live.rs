@@ -19,18 +19,24 @@ pub enum Event {
 pub struct Live {
     body: wire::Body,
     text: Vec<u8>,
+    /// What there was before the server began to talk.
+    first: Option<Household>,
 }
 
 impl Live {
-    pub(crate) fn new(body: wire::Body) -> Live {
+    pub(crate) fn new(body: wire::Body, first: Option<Household>) -> Live {
         Live {
             body,
             text: Vec::new(),
+            first,
         }
     }
 
     /// The next thing that happens. After an error, listen again.
     pub async fn next(&mut self) -> Result<Event> {
+        if let Some(h) = self.first.take() {
+            return Ok(Event::Household(Box::new(h)));
+        }
         loop {
             while let Some(frame) = frame(&mut self.text) {
                 if let Some(e) = read(&frame) {

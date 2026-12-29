@@ -47,6 +47,9 @@ pub enum Trust {
     Pinned(Vec<Vec<u8>>),
     /// Whatever it is, and say what it was: only while pairing.
     Anything,
+    /// A 4.x server, behind a proxy that may be as old: what any browser
+    /// would trust, over whatever TLS that proxy speaks.
+    Old,
 }
 
 type Http1 = http1::SendRequest<Full<Bytes>>;
@@ -151,12 +154,15 @@ impl Wire {
         if ways.is_empty() {
             return Err(Error::Unreachable("it has no address".into()));
         }
-        let ours = rustls::crypto::aws_lc_rs::default_provider();
-        let provider = Arc::new(rustls::crypto::CryptoProvider {
+        let mut provider = rustls::crypto::aws_lc_rs::default_provider();
+        let mut versions = vec![&rustls::version::TLS13];
+        if matches!(trust, Trust::Old) {
+            versions.push(&rustls::version::TLS12);
+        } else {
             // As the server: whoever records this has recorded nothing.
-            kx_groups: vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768],
-            ..ours
-        });
+            provider.kx_groups = vec![rustls::crypto::aws_lc_rs::kx_group::X25519MLKEM768];
+        }
+        let provider = Arc::new(provider);
         let roots =
             rustls::RootCertStore::from_iter(webpki_roots::TLS_SERVER_ROOTS.iter().cloned());
         let web = WebPkiServerVerifier::builder_with_provider(roots.into(), provider.clone());
@@ -166,8 +172,8 @@ impl Wire {
             unknown: Mutex::default(),
         });
         let mut tls = ClientConfig::builder_with_provider(provider)
-            .with_protocol_versions(&[&rustls::version::TLS13])
-            .expect("TLS 1.3")
+            .with_protocol_versions(&versions)
+            .expect("TLS")
             .dangerous()
             .with_custom_certificate_verifier(judge.clone())
             .with_no_client_auth();
@@ -381,6 +387,7 @@ impl std::fmt::Debug for Trust {
             Trust::Public => "Public",
             Trust::Pinned(_) => "Pinned",
             Trust::Anything => "Anything",
+            Trust::Old => "Old",
         })
     }
 }

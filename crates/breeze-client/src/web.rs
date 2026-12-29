@@ -21,6 +21,7 @@ pub enum Trust {
     Public,
     Pinned(#[allow(dead_code)] Vec<Vec<u8>>),
     Anything,
+    Old,
 }
 
 fn window() -> Window {

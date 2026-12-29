@@ -29,6 +29,14 @@ fn bytes(v: &Value) -> Result<Vec<u8>> {
     b.ok_or_else(|| Error::Garbled("something is missing".into()))
 }
 
+fn expired() -> Error {
+    Error::Refused {
+        status: 404,
+        code: "expired".into(),
+        text: "nobody approved this device in time: start again".into(),
+    }
+}
+
 /// `label` is what this device is called in the server's list.
 pub async fn pair(url: &str, api_key: &str, label: &str, me: &Identity) -> Result<Pairing> {
     let wire = Wire::new(&[url.into()], Trust::Anything)?;
@@ -66,11 +74,7 @@ impl Pairing {
         match v["status"].as_str() {
             Some("approved") => Ok(true),
             Some("pending") => Ok(false),
-            _ => Err(Error::Refused {
-                status: 404,
-                code: "expired".into(),
-                text: "nobody approved this device in time: start again".into(),
-            }),
+            _ => Err(expired()),
         }
     }
 
@@ -159,4 +163,61 @@ async fn register(
     let server = Public::from_bytes(&bytes(&v["server"])?);
     let server = server.ok_or_else(|| Error::Garbled("it has no identity".into()))?;
     known(&wire, url.trim_end_matches('/'), api_key, &server).await
+}
+
+// ---- with a server that is still 4.x -------------------------------------------
+
+/// The same with a 4.x server, which knows v2 logins at best.
+pub struct OldPairing {
+    wire: Wire,
+    api_key: String,
+    session: String,
+    seed: [u8; 32],
+    pub code: String,
+    /// How long the code is good.
+    pub seconds: i64,
+}
+
+pub async fn pair_old(url: &str, api_key: &str, label: &str) -> Result<OldPairing> {
+    let wire = Wire::new(&[url.into()], Trust::Old)?;
+    let mut seed = [0u8; 32];
+    getrandom::fill(&mut seed).expect("the system's random source");
+    let public = ed25519_dalek::SigningKey::from_bytes(&seed).verifying_key();
+    let body = json!({"label": label, "auth_version": 2, "public_key": STANDARD.encode(public.as_bytes())});
+    let v = say(&wire, api_key, "POST", "/api/auth/enroll/start", &body).await?;
+    let text = |k: &str| v[k].as_str().map(str::to_string);
+    let (Some(session), Some(code)) = (text("session_id"), text("user_code")) else {
+        return Err(Error::Garbled("it does not pair".into()));
+    };
+    Ok(OldPairing {
+        wire,
+        api_key: api_key.into(),
+        session,
+        seed,
+        code,
+        seconds: v["expires_in"].as_f64().map_or(300, |s| s as i64),
+    })
+}
+
+impl OldPairing {
+    /// The login, once somebody has approved it.
+    pub async fn approved(&self) -> Result<Option<Old>> {
+        let body = json!({"session_id": self.session});
+        let v = say(
+            &self.wire,
+            &self.api_key,
+            "POST",
+            "/api/auth/enroll/poll",
+            &body,
+        )
+        .await?;
+        match (v["status"].as_str(), v["token_id"].as_str()) {
+            (Some("approved"), Some(id)) => Ok(Some(Old::Key {
+                id: id.into(),
+                seed: self.seed,
+            })),
+            (Some("pending"), _) => Ok(None),
+            _ => Err(expired()),
+        }
+    }
 }

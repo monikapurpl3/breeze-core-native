@@ -329,7 +329,7 @@ fn old_logins_move_over() {
                 seed: [5; 32],
             },
         ] {
-            let c = Client::old(&h.url, KEY, old.clone());
+            let c = Client::old(&[h.url.clone()], KEY, old.clone());
             // Its certificate is nobody's an old app would know.
             assert!(matches!(c.unwrap().units().await, Err(Error::Untrusted(_))));
             let me = Identity::new();

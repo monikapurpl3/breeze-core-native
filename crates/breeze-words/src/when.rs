@@ -43,6 +43,21 @@ pub fn moment(l: Language, t: &Timer) -> String {
     }
 }
 
+/// The same, short enough to stand on a card: `07:30`, `Fri 07:30`, and the
+/// date when it is further away than a week.
+pub fn soon(l: Language, t: &Timer) -> String {
+    let time = clock(&t.fires_at);
+    let Some((y, m, d, s)) = read(&t.fires_at) else {
+        return time.into();
+    };
+    let day = day_number(y, m, d);
+    match day - (day * 86_400 + s - t.seconds_remaining).div_euclid(86_400) {
+        0 | 1 => time.into(),
+        2..=6 => format!("{} {time}", weekday(l, (day + 3).rem_euclid(7))),
+        _ => l.timer_day_month(d, month(l, m)),
+    }
+}
+
 /// 0 is Monday.
 pub fn weekday(l: Language, d: i64) -> &'static str {
     match d {
@@ -127,6 +142,10 @@ mod tests {
             "Fri 1 Jan at 07:30"
         );
         assert_eq!(m("soon", 1), "at soon");
+        let s = |at, left| soon(Language::En, &t(at, left));
+        assert_eq!(s("2026-12-30T07:30:00", 30_600), "07:30");
+        assert_eq!(s("2027-01-01T07:30:00", 30_600 + 2 * 86_400), "Fri 07:30");
+        assert_eq!(s("2027-01-20T07:30:00", 30_600 + 21 * 86_400), "20 Jan");
     }
 
     #[test]
