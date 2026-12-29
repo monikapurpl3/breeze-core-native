@@ -167,7 +167,8 @@ A **start** is only fired up to 15 minutes late; see
 Everything scheduled here uses the **server's local clock**. On a normal
 install that is whatever the machine is set to. **In a container it is UTC
 unless you set `TZ`**, and a timer that fires an hour or two off is almost
-always that. `breeze-core diag` shows what it goes by.
+always that. `breeze-core control NAME 30m`
+answers with the time that is by the server's clock.
 
 That matters more for a start than a sleep timer: `"at": "07:30"` is 07:30 on
 the server's clock, so on a UTC container it is 07:30 UTC.

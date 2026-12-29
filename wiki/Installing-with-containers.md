@@ -50,7 +50,8 @@ Then as everywhere: [First run and pairing](First-run-and-pairing).
 
 Programs go off by the server's clock, and a container's is **UTC until you set
 `TZ`**. Everything would then happen at the wrong hour, and nothing would look
-wrong. `diag` shows what it goes by.
+wrong. `docker exec breeze-core breeze-core control NAME 30m` answers with the time that
+is by the server's clock.
 
 ## Updating, also from 4.x
 

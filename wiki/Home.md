@@ -36,7 +36,7 @@ short version.
 |---|---|
 | **The server** | One program, the only part that has to run all the time. It knows your units, lets devices in, and runs programs and timers |
 | **The web UI** | A page the server brings along. [Its own page here](The-web-panel) |
-| **Breeze** | The [Android app](https://github.com/monikapurpl3/breeze), with a widget and Android Auto |
+| **Breeze** | The [Android app](https://github.com/monikapurpl3/breeze), with a home-screen widget |
 | **The command line** | The same program again: `breeze-core control kitchen cool 24`. [All commands](Command-line-tools) |
 
 ## What you get

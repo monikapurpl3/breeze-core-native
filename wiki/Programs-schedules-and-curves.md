@@ -133,7 +133,8 @@ is not there at that moment, the log says so.
 Times are those of the **server's** clock and time zone, not the phone's.
 
 **In a container that is UTC unless you set `TZ`.** A schedule that fires an
-hour or two off is almost always this. `breeze-core diag` shows what it goes by.
+hour or two off is almost always this. `breeze-core control NAME 30m`
+answers with the time that is by the server's clock.
 
 There is no daylight-saving cleverness beyond what the system's timezone
 database provides. `07:00` means 07:00 local, on both sides of a clock change.

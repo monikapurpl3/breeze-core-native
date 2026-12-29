@@ -87,8 +87,9 @@ sudo journalctl -u breeze-core | grep refused
 
 ## Programs go off at the wrong hour
 
-They go by the **server's** clock and time zone. `diag` shows them. In a container
-that is UTC until `TZ` says otherwise.
+They go by the **server's** clock and time zone. In a container that is UTC until `TZ`
+says otherwise. To see it, `breeze-core control NAME 30m` answers with the time at which
+that is, by the server's clock.
 
 ## Changes from elsewhere do not show, or only after a while
 

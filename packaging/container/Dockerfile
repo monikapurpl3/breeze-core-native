@@ -63,11 +63,13 @@ EXPOSE 8420
 
 # Loopback is wrong for a container -- nothing outside the namespace could reach
 # it -- so the image default differs from the package default here, and only
-# here. Override with BREEZE_HOST if the container has its own address.
+# here. The command line's own login is in the volume as well: everything else
+# may be read-only. Override with BREEZE_HOST if the container has its own address.
 ENV BREEZE_HOST=0.0.0.0 \
     BREEZE_PORT=8420 \
     BREEZE_FROM=/etc/breeze-core \
-    BREEZE_HOME=/etc/breeze-core/v5
+    BREEZE_HOME=/etc/breeze-core/v5 \
+    BREEZE_CLI_PROFILE=/etc/breeze-core/v5/cli.json
 
 # The commands talk to the running server: docker exec breeze-core breeze-core pair
 ENTRYPOINT ["/usr/bin/breeze-core"]

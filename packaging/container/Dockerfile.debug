@@ -35,7 +35,8 @@ EXPOSE 8420
 ENV BREEZE_HOST=0.0.0.0 \
     BREEZE_PORT=8420 \
     BREEZE_FROM=/etc/breeze-core \
-    BREEZE_HOME=/etc/breeze-core/v5
+    BREEZE_HOME=/etc/breeze-core/v5 \
+    BREEZE_CLI_PROFILE=/etc/breeze-core/v5/cli.json
 ENTRYPOINT ["/usr/bin/breeze-core"]
 CMD ["serve"]
 
