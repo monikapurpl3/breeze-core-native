@@ -72,7 +72,7 @@ and voice control, and a command line that says when a unit refuses.
   - the page can be zoomed, focus always shows, the targets are bigger, and
     the system's "reduce motion" is respected.
 
-  See [The web panel](The-web-panel#accessibility).
+  See [The web panel](https://github.com/monikapurpl3/breeze-core-native/blob/v4.4.0/wiki/The-web-panel.md#accessibility).
 - **`breeze-core control` says when a unit refuses a change.** A unit
   answers either way, so a setting it did not accept (eco while heating, on
   many units) looked like success. It now prints what was refused and why,
@@ -172,7 +172,7 @@ all. Upgrade if you are.**
   token since August 2026**, so for units that came with it, `fetch` explains
   how to move them to MSmartHome, and which units to leave alone. The panel's
   *add unit* form uses the same clouds. See
-  [Command-line tools](Command-line-tools#fetch).
+  [Command-line tools](Command-line-tools#pair-and-fetch).
 - **`breeze-core proxy`** puts nginx, Apache or Caddy in front, with the DNS
   record explained and checked, a Let's Encrypt certificate, and Breeze Core
   moved behind it. It asks before every step. It has `--dry-run`, and
@@ -340,7 +340,7 @@ log and a probe watching a unit's connection packet by packet:
 - **Keeping connections warm**, `BREEZE_KEEP_WARM`: for 30 minutes after the
   server was last used, each quiet unit is read every 20–25 s so its
   connection outlives the unit's 30-second idle timer. Any duration, `off`, or
-  `always`. See [Configuration](Configuration#keeping-connections-warm).
+  `always`. See [Configuration](https://github.com/monikapurpl3/breeze-core-native/blob/v4.4.0/wiki/Configuration.md#keeping-connections-warm).
 - **The Nerd panel** shows `keep_warm`, whether it is active right now, and for
   each unit a `link` block — connections opened, requests resent, stale replies
   discarded. A unit with a weak signal shows up there first.
