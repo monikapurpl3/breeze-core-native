@@ -30,7 +30,7 @@ impl House {
         tokio::spawn(pretend::unit(l, told.clone()));
         std::fs::create_dir(dir.join("v4")).unwrap();
         let config = json!({"api_key": "the-household-key", "units": [
-            {"name": "Bedroom", "ip": "127.0.0.1", "port": unit, "id": 153931628470980u64,
+            {"name": "Bedroom", "ip": "127.0.0.1", "port": unit, "id": 123456789012345u64,
              "token": breeze_login::hex(&[9; 64]), "key": breeze_login::hex(&pretend::KEY)},
             {"name": "Attic", "ip": "127.0.0.2", "port": 1, "id": 7, "token": null, "key": null}]});
         std::fs::write(dir.join("v4/config.json"), config.to_string()).unwrap();

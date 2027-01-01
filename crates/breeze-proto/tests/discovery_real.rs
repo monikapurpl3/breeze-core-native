@@ -1,10 +1,15 @@
 //! Discovery parsing, checked against a reply captured from real hardware.
 //!
-//! `fixtures/discovery-reply-v3.bin` is 208 bytes straight off the wire from a
-//! Korel unit (Midea underneath) at 192.168.1.72, answering the standard hello
-//! on UDP 6445. It is here because it is the only discovery input in the project
-//! that nobody wrote: msmart's vectors cover the packet layers, and a fixture I
-//! made up would only prove I can parse my own fixture.
+//! `fixtures/discovery-reply-v3.bin` is the 208-byte reply of a Korel unit (Midea
+//! underneath) to the standard hello on UDP 6445. It is here because its layout is
+//! the only discovery input in the project that nobody wrote: msmart's vectors
+//! cover the packet layers, and a fixture I made up would only prove I can parse
+//! my own fixture.
+//!
+//! What would identify that unit is made up: its id, serial number, hardware
+//! address, SSID and IP address were replaced, the body was encrypted and signed
+//! again, and the 16 bytes after the packet, which nothing reads, are zero. Every
+//! other byte is as the unit sent it.
 //!
 //! It also documents what these units actually do, which is not what the
 //! reference implementation assumes:
@@ -18,10 +23,10 @@ use std::net::Ipv4Addr;
 
 const REPLY: &[u8] = include_bytes!("fixtures/discovery-reply-v3.bin");
 
-/// The unit's id as recorded in the deployment's own `config.json`, which was
-/// written by the vendor-blessed pairing path. If parsing agrees with that, the
-/// 48-bit little-endian field is being read correctly.
-const KNOWN_ID: u64 = 152832116843678;
+/// The made-up id in the reply. Before it was replaced, the unit's own id was read
+/// from the same field and agreed with the `config.json` that the vendor-blessed
+/// pairing path had written, so the 48-bit little-endian field is the right one.
+const KNOWN_ID: u64 = 123456789054321;
 
 #[test]
 fn a_real_v3_reply_is_recognised_as_v3() {
@@ -32,13 +37,13 @@ fn a_real_v3_reply_is_recognised_as_v3() {
 
 #[test]
 fn a_real_v3_reply_parses_to_the_unit_we_know_is_there() {
-    let src = Ipv4Addr::new(192, 168, 1, 72);
+    let src = Ipv4Addr::new(192, 0, 2, 72);
     let found = discover::parse(src, REPLY).expect("a real reply must parse");
 
     assert_eq!(found.version, Version::V3);
     assert_eq!(
         found.id, KNOWN_ID,
-        "id must match what the deployment's config.json records for this unit"
+        "id must be the one that was put into the reply"
     );
     assert_eq!(
         found.ip, src,
@@ -82,7 +87,7 @@ fn the_id_is_plaintext_and_the_rest_is_not() {
     // the inner packet, while the address, port, serial and SSID are inside the
     // encrypted body. So a corrupted body still yields the right id -- there is
     // nothing to detect it with -- and that is the reply's design, not a bug.
-    let src = Ipv4Addr::new(192, 168, 1, 72);
+    let src = Ipv4Addr::new(192, 0, 2, 72);
     let good = discover::parse(src, REPLY).unwrap();
 
     let mut broken = REPLY.to_vec();

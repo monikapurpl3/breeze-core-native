@@ -155,7 +155,7 @@ mod tests {
             FrameType::Query,
             &[1, 2, 3, 4, 5],
         );
-        let packet = encode(153_931_628_470_980, &inner);
+        let packet = encode(123_456_789_012_345, &inner);
         assert_eq!(&packet[..2], &[0x5A, 0x5A]);
         assert_eq!(
             u16::from_le_bytes([packet[4], packet[5]]) as usize,

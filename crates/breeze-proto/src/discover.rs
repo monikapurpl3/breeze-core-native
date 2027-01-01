@@ -148,7 +148,7 @@ pub fn parse(src: Ipv4Addr, reply: &[u8]) -> Result<Discovered, DiscoverError> {
     )
     .into_owned();
 
-    // SSIDs look like `net_ac_19CA`: the middle field is the appliance type in hex.
+    // SSIDs look like `net_ac_AC02`: the middle field is the appliance type in hex.
     let device_type = ssid
         .split('_')
         .nth(1)
@@ -241,15 +241,15 @@ mod tests {
         let reply = synthetic_reply(
             Ipv4Addr::new(192, 168, 1, 73),
             6444,
-            153_931_628_470_980,
-            "000000P0000000Q1AC72DD0A23E40000",
-            "net_ac_23E4",
+            123_456_789_012_345,
+            "000000P0000000Q102005E00AC010000",
+            "net_ac_AC01",
         );
         let d = parse(Ipv4Addr::new(192, 168, 1, 73), &reply).unwrap();
         assert_eq!(d.reported_ip, Ipv4Addr::new(192, 168, 1, 73));
         assert_eq!(d.port, 6444);
-        assert_eq!(d.id, 153_931_628_470_980);
-        assert_eq!(d.ssid, "net_ac_23E4");
+        assert_eq!(d.id, 123_456_789_012_345);
+        assert_eq!(d.ssid, "net_ac_AC01");
         assert_eq!(d.device_type, 0xAC);
         assert_eq!(d.version, Version::V2);
         assert_eq!(d.serial_number.len(), 32);

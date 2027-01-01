@@ -19,7 +19,7 @@ A named control payload and nothing more. "Night", "Away", "Film".
 
 ```http
 POST /api/programs
-{"name": "Night", "kind": "favourite", "unit_ids": ["153931628470980"],
+{"name": "Night", "kind": "favourite", "unit_ids": ["123456789012345"],
  "favourite": {"operational_mode": "COOL", "target_temperature": 24, "fan_speed": 40}}
 ```
 
@@ -62,7 +62,7 @@ give.
 {
   "name": "Follow the day",
   "kind": "curve",
-  "unit_ids": ["153931628470980"],
+  "unit_ids": ["123456789012345"],
   "curve": {
     "operational_mode": "COOL",
     "fan_speed": 102,

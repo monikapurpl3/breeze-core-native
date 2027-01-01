@@ -295,7 +295,7 @@ async fn home(legacy: Legacy) -> Home {
     write(
         "config.json",
         json!({"api_key": API_KEY, "units": [
-        {"name": "Bedroom", "ip": "127.0.0.1", "port": port, "id": 153931628470980u64, "token": hex(&[9; 64]), "key": hex(&KEY)},
+        {"name": "Bedroom", "ip": "127.0.0.1", "port": port, "id": 123456789012345u64, "token": hex(&[9; 64]), "key": hex(&KEY)},
         {"name": "Attic", "ip": "127.0.0.2", "port": 6444, "id": 7, "token": null, "key": null}]}),
     );
     write(
@@ -347,12 +347,12 @@ fn a_phone_pairs_logs_in_and_controls() {
         let (status, v) = c.ask("GET", "/api/units", Value::Null).await;
         assert_eq!(
             (status, &v[0]["id"], &v[1]["name"]),
-            (200, &json!("153931628470980"), &json!("Attic"))
+            (200, &json!("123456789012345"), &json!("Attic"))
         );
         let (_, v) = c.ask("GET", "/api/units/state", Value::Null).await;
         assert_eq!(
             v["states"][0],
-            json!({"id": "153931628470980", "name": "Bedroom", "ip": "127.0.0.1", "online": true, "power_state": true, "operational_mode": "COOL",
+            json!({"id": "123456789012345", "name": "Bedroom", "ip": "127.0.0.1", "online": true, "power_state": true, "operational_mode": "COOL",
             "target_temperature": 24.0, "indoor_temperature": 21.0, "outdoor_temperature": null, "fan_speed": 60, "swing_mode": "OFF", "eco": false, "turbo": false})
         );
         assert_eq!(
@@ -363,7 +363,7 @@ fn a_phone_pairs_logs_in_and_controls() {
             )
         );
 
-        let path = "/api/units/153931628470980/control";
+        let path = "/api/units/123456789012345/control";
         let (status, v) = c
             .ask(
                 "POST",
@@ -420,7 +420,7 @@ fn a_phone_pairs_logs_in_and_controls() {
         let (_, v) = c
             .ask(
                 "GET",
-                "/api/units/153931628470980/capabilities",
+                "/api/units/123456789012345/capabilities",
                 Value::Null,
             )
             .await;
@@ -456,14 +456,14 @@ fn the_stream_tells_everybody_at_once() {
                     .unwrap();
         }
         assert!(
-            text.contains("event: state\ndata: {\"id\":\"153931628470980\""),
+            text.contains("event: state\ndata: {\"id\":\"123456789012345\""),
             "{text}"
         );
         // A change by anybody, on the same connection, reaches the listener.
         assert_eq!(
             c.ask(
                 "POST",
-                "/api/units/153931628470980/control",
+                "/api/units/123456789012345/control",
                 json!({"target_temperature": 18})
             )
             .await
@@ -510,13 +510,13 @@ fn nobody_else_gets_in() {
         // A recorded request does nothing the second time.
         let r = c.signed(
             "POST",
-            "/api/units/153931628470980/control",
+            "/api/units/123456789012345/control",
             &json!({"power_state": false}),
         );
         let h1 = r.headers()["authorization"].clone();
         assert_eq!(c.send(r).await.status(), 200);
         let again = c
-            .request("POST", "/api/units/153931628470980/control", &Value::Null)
+            .request("POST", "/api/units/123456789012345/control", &Value::Null)
             .header("authorization", h1.clone());
         let (status, v) = read(
             c.send(
@@ -532,7 +532,7 @@ fn nobody_else_gets_in() {
         assert_eq!((status, &v["detail"]["error"]), (401, &json!("replay")));
         // Somebody who saw a request cannot send another like it.
         let other = c
-            .request("POST", "/api/units/153931628470980/control", &Value::Null)
+            .request("POST", "/api/units/123456789012345/control", &Value::Null)
             .header("authorization", h1);
         assert_eq!(
             c.send(
@@ -854,7 +854,7 @@ async fn phone(h: &Home) -> Client {
     c
 }
 
-const BEDROOM: &str = "153931628470980";
+const BEDROOM: &str = "123456789012345";
 
 #[test]
 fn programs_are_kept_and_applied() {
@@ -1178,7 +1178,7 @@ fn the_server_says_how_it_is_and_no_secrets() {
         let r = c.send(r.body(Full::default()).unwrap()).await;
         let b = r.into_body().collect().await.unwrap().to_bytes();
         let m = std::str::from_utf8(&b).unwrap();
-        assert!(m.contains("breeze_unit_indoor_temperature_celsius{unit=\"153931628470980\",name=\"Bedroom\"} 21.0\n"), "{m}");
+        assert!(m.contains("breeze_unit_indoor_temperature_celsius{unit=\"123456789012345\",name=\"Bedroom\"} 21.0\n"), "{m}");
         assert!(!m.contains("Attic"), "nothing is known of it");
         let config = c.ask("GET", "/api/config", Value::Null).await.1;
         for text in [v.to_string(), config.to_string(), m.to_string()] {

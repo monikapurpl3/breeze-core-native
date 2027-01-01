@@ -19,7 +19,7 @@ use breeze_core::testing::Folder;
 use serde_json::json;
 
 const KEY: &str = "the-household-key";
-const BEDROOM: &str = "153931628470980";
+const BEDROOM: &str = "123456789012345";
 
 // ---- a server, in a thread of its own ----------------------------------------------
 
@@ -46,7 +46,7 @@ impl Server {
         write(
             "config.json",
             json!({"api_key": KEY, "units": [
-            {"name": "Bedroom", "ip": "127.0.0.1", "port": 1, "id": 153931628470980u64, "token": breeze_login::hex(&[9; 64]), "key": breeze_login::hex(&pretend::KEY)},
+            {"name": "Bedroom", "ip": "127.0.0.1", "port": 1, "id": 123456789012345u64, "token": breeze_login::hex(&[9; 64]), "key": breeze_login::hex(&pretend::KEY)},
             {"name": "Attic", "ip": "127.0.0.2", "port": 6444, "id": 7, "token": null, "key": null}]}),
         );
         write(

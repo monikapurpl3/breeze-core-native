@@ -73,7 +73,7 @@ does all of it in 200 lines of Python, and the crates `breeze-login` and
 
 ```jsonc
 {
-  "id": "153931628470980",      // a STRING, always -- see below
+  "id": "123456789012345",      // a STRING, always -- see below
   "name": "Living Room",
   "ip": "192.168.1.73",
   "online": true,
@@ -106,7 +106,7 @@ fault.
 else about the unit is left as it is.
 
 ```http
-POST /api/units/153931628470980/control
+POST /api/units/123456789012345/control
 {"operational_mode": "HEAT", "target_temperature": 22.5}
 ```
 
@@ -124,7 +124,7 @@ sent, so a tap overtaken by a later one before the command went out is not
 reported as refused. Advertised as the `control_feedback` feature.
 
 ```json
-{"id": "153931628470980", "operational_mode": "HEAT", "swing_mode": "HORIZONTAL",
+{"id": "123456789012345", "operational_mode": "HEAT", "swing_mode": "HORIZONTAL",
  "not_applied": ["swing_mode"], "...": "..."}
 ```
 
@@ -171,7 +171,7 @@ A client never sends a moment. A sleep timer is asked for in **minutes**:
 
 ```http
 POST /api/timers
-{"unit_ids": ["153931628470980"], "minutes": 45}
+{"unit_ids": ["123456789012345"], "minutes": 45}
 ```
 
 and, since 4.2.0, a scheduled start as **days from the server's today** and a
@@ -179,7 +179,7 @@ time on the **server's** clock:
 
 ```http
 POST /api/timers
-{"unit_ids": ["153931628470980"], "days": 3, "at": "07:30"}
+{"unit_ids": ["123456789012345"], "days": 3, "at": "07:30"}
 ```
 
 The server computes the moment from its own clock and every response carries

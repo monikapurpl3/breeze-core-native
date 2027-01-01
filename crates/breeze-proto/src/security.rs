@@ -206,7 +206,7 @@ mod tests {
 
     #[test]
     fn udpid_folds_sha256_in_half() {
-        let id = 153931628470980u64;
+        let id = 123456789012345u64;
         let le = udpid(&id.to_le_bytes()[..6]);
         let be = udpid(&id.to_be_bytes()[2..]);
         assert_eq!(le.len(), 16);

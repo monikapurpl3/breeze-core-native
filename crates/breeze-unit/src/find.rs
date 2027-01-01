@@ -35,7 +35,7 @@ pub struct Found {
     pub ip: Ipv4Addr,
     pub port: u16,
     pub id: u64,
-    /// The unit's own Wi-Fi name, like `net_ac_19CA`.
+    /// The unit's own Wi-Fi name, like `net_ac_AC02`.
     pub ssid: String,
     /// 0xAC for an air conditioner.
     pub kind: u8,

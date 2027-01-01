@@ -13,7 +13,7 @@ For anything recurring, you want
 
 ```http
 POST /api/timers
-{"unit_ids": ["153931628470980"], "minutes": 45}
+{"unit_ids": ["123456789012345"], "minutes": 45}
 ```
 
 (or, from a script, `breeze-core control 'living room' 45m`)
@@ -130,7 +130,7 @@ A timer on the wire looks like this:
 {
   "id": "9f3c1ab27d04",                     // 12 hex chars
   "kind": "start",                          // or "sleep"
-  "unit_ids": ["153931628470980"],
+  "unit_ids": ["123456789012345"],
   "minutes": 2310,
   "created_at": "2026-09-27T17:00:11",     // server-local, naive
   "fires_at":   "2026-09-29T07:30:00",
