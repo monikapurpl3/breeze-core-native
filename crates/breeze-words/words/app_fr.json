@@ -639,8 +639,6 @@
  "nerdVersion": "Version",
  "nerdPackage": "Paquet",
  "nerdPlatform": "Plateforme",
- "nerdDartSdkConstraint": "Contrainte SDK Dart",
- "nerdFlutterConstraint": "Contrainte Flutter",
  "nerdServerUrl": "URL du serveur",
  "nerdAnsweringNow": "Répond actuellement",
  "nerdFallbackValue": "{url} (adresse de secours)",

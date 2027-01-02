@@ -639,8 +639,6 @@
  "nerdVersion": "版本",
  "nerdPackage": "包名",
  "nerdPlatform": "平台",
- "nerdDartSdkConstraint": "Dart SDK 约束",
- "nerdFlutterConstraint": "Flutter 约束",
  "nerdServerUrl": "服务器 URL",
  "nerdAnsweringNow": "当前应答地址",
  "nerdFallbackValue": "{url}（备用地址）",

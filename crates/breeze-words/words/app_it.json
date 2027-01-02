@@ -639,8 +639,6 @@
  "nerdVersion": "Versione",
  "nerdPackage": "Pacchetto",
  "nerdPlatform": "Piattaforma",
- "nerdDartSdkConstraint": "Vincolo SDK Dart",
- "nerdFlutterConstraint": "Vincolo Flutter",
  "nerdServerUrl": "URL del server",
  "nerdAnsweringNow": "Risponde ora",
  "nerdFallbackValue": "{url} (indirizzo di riserva)",

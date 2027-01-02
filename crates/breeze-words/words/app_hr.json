@@ -639,8 +639,6 @@
  "nerdVersion": "Verzija",
  "nerdPackage": "Paket",
  "nerdPlatform": "Platforma",
- "nerdDartSdkConstraint": "Ograničenje Dart SDK-a",
- "nerdFlutterConstraint": "Ograničenje Fluttera",
  "nerdServerUrl": "URL poslužitelja",
  "nerdAnsweringNow": "Trenutačno odgovara",
  "nerdFallbackValue": "{url} (rezervna adresa)",
